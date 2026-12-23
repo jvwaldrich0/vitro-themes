@@ -1,0 +1,79 @@
+{
+  "manifestVersion": 2,
+  "id": "vitro-themes",
+  "name": "Vitro",
+  "version": "1.0.0",
+  "description": "The dark and light glass of Vitro, in blue, Claude orange, purple, green and graphite.",
+  "license": "GPL-3.0-or-later",
+  "repository": "https://github.com/jvwaldrich0/vitro-themes",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "data",
+  "contributes": {
+    "themes": [
+      {
+        "id": "vitro-dark-blue",
+        "title": "Vitro Dark",
+        "path": "orca/dark-blue.json"
+      },
+      {
+        "id": "vitro-light-blue",
+        "title": "Vitro Light",
+        "path": "orca/light-blue.json"
+      },
+      {
+        "id": "vitro-dark-claude",
+        "title": "Vitro Dark Claude",
+        "path": "orca/dark-claude.json"
+      },
+      {
+        "id": "vitro-light-claude",
+        "title": "Vitro Light Claude",
+        "path": "orca/light-claude.json"
+      },
+      {
+        "id": "vitro-dark-purple",
+        "title": "Vitro Dark Purple",
+        "path": "orca/dark-purple.json"
+      },
+      {
+        "id": "vitro-light-purple",
+        "title": "Vitro Light Purple",
+        "path": "orca/light-purple.json"
+      },
+      {
+        "id": "vitro-dark-green",
+        "title": "Vitro Dark Green",
+        "path": "orca/dark-green.json"
+      },
+      {
+        "id": "vitro-light-green",
+        "title": "Vitro Light Green",
+        "path": "orca/light-green.json"
+      },
+      {
+        "id": "vitro-dark-graphite",
+        "title": "Vitro Dark Graphite",
+        "path": "orca/dark-graphite.json"
+      },
+      {
+        "id": "vitro-light-graphite",
+        "title": "Vitro Light Graphite",
+        "path": "orca/light-graphite.json"
+      }
+    ],
+    "terminalThemes": [
+      {
+        "id": "vitro-dark",
+        "title": "Vitro Dark",
+        "path": "orca/terminal-dark.json"
+      },
+      {
+        "id": "vitro-light",
+        "title": "Vitro Light",
+        "path": "orca/terminal-light.json"
+      }
+    ]
+  }
+}

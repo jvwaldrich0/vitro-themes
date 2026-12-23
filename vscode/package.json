@@ -1,0 +1,32 @@
+{
+  "name": "vitro-themes",
+  "displayName": "Vitro",
+  "version": "1.0.0",
+  "publisher": "jvwaldrich0",
+  "description": "The dark and light glass of Vitro, for VSCode",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jvwaldrich0/vitro-themes"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Themes"
+  ],
+  "contributes": {
+    "themes": [
+      {
+        "label": "Vitro Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/vitro-dark.json"
+      },
+      {
+        "label": "Vitro Light",
+        "uiTheme": "vs",
+        "path": "./themes/vitro-light.json"
+      }
+    ]
+  }
+}
