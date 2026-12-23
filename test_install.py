@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as temp:
     home = Path(temp)
     programs = home / "bin"
     programs.mkdir()
-    for name in "orca code zeditor konsole vlc qbittorrent obsidian".split():
+    for name in "orca code zeditor konsole vlc qbittorrent obsidian opencode-desktop".split():
         (programs / name).write_text("#!/bin/sh\n")
     (programs / "pgrep").write_text("#!/bin/sh\nexit 1\n")
     (programs / "kreadconfig6").write_text('#!/bin/sh\ncase "$*" in *konsolerc*) echo me.profile;; *) echo 30,30,33;; esac\n')
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as temp:
     def install(*args):
         subprocess.run([sys.executable, ROOT / "install.py", *args], env=env, check=True, stdout=subprocess.DEVNULL)
 
-    apps = "orca vscode zed konsole vlc qbittorrent obsidian".split()
+    apps = "orca vscode zed konsole vlc qbittorrent obsidian opencode".split()
     install(*apps)
     after = {name: (home / name).read_text() for name in before}
     install(*apps)
@@ -54,9 +54,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert "General\\UseCustomUITheme=true" in after[".config/qBittorrent/qBittorrent.conf"]
     assert json.loads(after["vault/.obsidian/appearance.json"]) == {"cssTheme": "Vitro"}
     assert json.loads(after["vault2/.obsidian/appearance.json"]) == {"cssTheme": "Vitro", "accentColor": "#123456"}
+    themes = home / ".config/opencode/themes"
+    (themes / "mine.json").write_text("{}")
+    assert len(list(themes.glob("vitro*.json"))) == 5
 
     install("--remove", *apps)
     for name, text in before.items():
         assert (home / name).read_text() == text, name
     assert not (home / "vault/.obsidian/themes/Vitro").exists() and not (home / ".config/zed/themes/vitro.json").exists()
+    assert [f.name for f in themes.iterdir()] == ["mine.json"]
 print("ok")

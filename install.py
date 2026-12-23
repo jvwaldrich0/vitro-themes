@@ -5,7 +5,7 @@
 install.py [app...]           every app below that is installed, or only the ones named
 install.py --remove [app...]  put back what was there
 
-Apps: orca vscode zed konsole vlc qbittorrent obsidian
+Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode
 """
 import json
 import os
@@ -159,6 +159,14 @@ def obsidian():
     return "on, once Obsidian is reopened" if vaults() else "no vault found"
 
 
+def opencode():
+    target = CONFIG / "opencode/themes"
+    target.mkdir(parents=True, exist_ok=True)
+    for file in (ROOT / "opencode").iterdir():
+        shutil.copy(file, target)
+    return "installed. Choose it in OpenCode: Settings, Appearance"
+
+
 def remove(app):
     if app in ("vlc", "qbittorrent") and running(app):
         return "skipped: close it and run this again"
@@ -174,6 +182,7 @@ def remove(app):
             subprocess.run([command, "--uninstall-extension", "jvwaldrich0.vitro-themes"], capture_output=True)
     ours = {"zed": [CONFIG / "zed/themes/vitro.json"], "qbittorrent": [DATA / "vitro-themes/qbittorrent"],
             "konsole": [DATA / "konsole" / f.name for f in (ROOT / "konsole").iterdir()],
+            "opencode": [CONFIG / "opencode/themes" / f.name for f in (ROOT / "opencode").iterdir()],
             "obsidian": [vault / ".obsidian/themes/Vitro" for vault in vaults()] if app == "obsidian" else []}
     for path in ours.get(app, []):
         shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
@@ -182,7 +191,7 @@ def remove(app):
 
 APPS = {"orca": (orca, ["orca"]), "vscode": (vscode, list(CODES)), "zed": (zed, ["zeditor", "zed", "zed-editor"]),
         "konsole": (konsole, ["konsole"]), "vlc": (vlc, ["vlc"]), "qbittorrent": (qbittorrent, ["qbittorrent"]),
-        "obsidian": (obsidian, ["obsidian"])}
+        "obsidian": (obsidian, ["obsidian"]), "opencode": (opencode, ["opencode-desktop"])}
 
 if __name__ == "__main__":
     names = [arg for arg in sys.argv[1:] if arg != "--remove"]

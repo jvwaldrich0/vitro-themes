@@ -11,21 +11,22 @@
 ![Obsidian](https://img.shields.io/badge/Obsidian-0A84FF)
 ![qBittorrent](https://img.shields.io/badge/qBittorrent-0A84FF)
 ![VLC](https://img.shields.io/badge/VLC-0A84FF)
+![OpenCode](https://img.shields.io/badge/OpenCode-5_colors-D97757)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE)
 
 <img src="docs/hero.webp" alt="Orca in dark glass with Claude orange, Obsidian in light glass, Konsole with the wallpaper showing through, and VLC with its controls in the middle" width="100%">
 
 </div>
 
-[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for seven of them, all made from one palette, so a red in the terminal is the same red in the editor.
+[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for eight of them, all made from one palette, so a red in the terminal is the same red in the editor.
 
-- **Dark and light in every one.** Orca, VSCode, Zed and qBittorrent change by themselves with the system.
+- **Dark and light in every one.** Orca, VSCode, Zed, qBittorrent and OpenCode change by themselves with the system.
 - **Easy to read.** Every text color is checked against its backgrounds when the themes are written.
 - **Easy to undo.** The installer remembers each setting it changes and puts it back.
 
 ## Install
 
-You need Python 3. This finds which of the seven you have and turns their themes on:
+You need Python 3. This finds which of the eight you have and turns their themes on:
 
 ```sh
 git clone https://github.com/jvwaldrich0/vitro-themes
@@ -92,13 +93,19 @@ The colors of the list and the log, and all its icons redrawn in the palette. Th
 
 VLC already takes its colors from Plasma. This gives its bar a calmer order: one line for the time, the controls in the middle, the volume at the left and full screen at the right. Its buttons are only moved, so you can keep changing them in Tools → Customize Interface. The look of the pictures comes from the Vitro style.
 
+## OpenCode
+
+<img src="docs/opencode.webp" alt="A conversation in OpenCode, in dark and light" width="100%">
+
+For the desktop application, in the same five colors as Orca: Vitro, Vitro Claude, Vitro Purple, Vitro Green and Vitro Graphite. Each one is dark and light. The installer copies them, and you choose one in Settings → Appearance → Theme. The sidebar in the picture is in Settings → Preferences → Layout. By hand, copy `opencode/*.json` to `~/.config/opencode/themes/`.
+
 ## Change it
 
-The palette is at the top of `build.py`, and everything else is written from it. Change a color, run `./build.py`, and all seven follow. `./test_install.py` checks that the themes are up to date, and that installing and removing leaves your settings as they were.
+The palette is at the top of `build.py`, and everything else is written from it. Change a color, run `./build.py`, and all eight follow. `./test_install.py` checks that the themes are up to date, and that installing and removing leaves your settings as they were.
 
 ## Good to know
 
-Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Obsidian 1.15, qBittorrent 5.3 and VLC 3.0. Not tested on Wayland, Windows or macOS.
+Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Obsidian 1.15, qBittorrent 5.3, VLC 3.0 and OpenCode 2.6. Not tested on Wayland, Windows or macOS.
 
 The pictures were taken with sample files. VLC 4 has another interface, and the bar here is for VLC 3.
 

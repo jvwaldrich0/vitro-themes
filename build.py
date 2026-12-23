@@ -400,6 +400,55 @@ def obsidian():
     return css + "\n" + (ROOT / "src/obsidian.css").read_text()
 
 
+def opencode(accent):
+    """One theme with both modes. OpenCode has two generations of colors, and draws with both."""
+    def variant(mode):
+        t = theme(mode, accent)
+        current = {
+            "view": "background-bg-base",
+            "window": "background-bg-deep",
+            "raised": "background-bg-layer-01 background-bg-button-neutral",
+            "alt": "background-bg-layer-02 illustration-illustration-layer-01",
+            "button": "background-bg-layer-03 illustration-illustration-layer-02",
+            "border": "background-bg-layer-04 illustration-illustration-layer-03 border-border-base border-border-muted",
+            "line": "background-bg-code-path",
+            "text": "text-text-base border-border-inverse",
+            "soft": "icon-icon-base", "muted": "text-text-muted icon-icon-muted",
+            "faint": "text-text-faint icon-icon-faint border-border-strong",
+            "accent": "background-bg-contrast background-bg-accent background-bg-inverse background-bg-icon-button-contrast "
+                      "border-border-focus",
+            "on": "text-text-contrast text-text-inverse icon-icon-contrast icon-icon-inverse",
+            "link": "text-text-accent text-text-accent-hover text-text-code-accent text-text-code-path icon-icon-accent "
+                    "icon-icon-accent-hover",
+            "blue": "agent-build-solid state-fg-info", "purple": "agent-plan-solid", "cyan": "agent-explore-solid",
+            "green": "agent-review-solid state-fg-success", "yellow": "agent-writer-solid state-fg-warning",
+            "red": "state-fg-danger", "added": "state-bg-success", "added2": "state-border-success",
+            "removed": "state-bg-danger", "removed2": "state-border-danger",
+        }
+        older = {
+            "text": "text-stronger text-strong text-base syntax-variable", "muted": "text-weak syntax-punctuation syntax-operator",
+            "window": "background-stronger", "raised": "surface-raised-stronger-non-alpha", "hover": "surface-raised-base-hover",
+            "faint": "icon-weak-base syntax-comment", "link": "icon-interactive-base",
+            "purple": "syntax-keyword", "blue": "syntax-property syntax-primitive syntax-info", "cyan": "syntax-type syntax-regexp",
+            "yellow": "icon-warning-base syntax-constant", "green": "syntax-string syntax-diff-add",
+            "red": "syntax-diff-delete",
+        }
+        def named(groups):
+            return {name: t[key] for key, names in groups.items() for name in names.split()}
+        colors = named(current) | {
+            "overlay-simple-overlay-hover": t["text"] + "0f", "overlay-simple-overlay-pressed": t["text"] + "1a",
+            "state-bg-info": mix(t["blue"], t["view"], 0.14), "state-border-info": mix(t["blue"], t["view"], 0.28),
+            "state-bg-warning": mix(t["yellow"], t["view"], 0.14), "state-border-warning": mix(t["yellow"], t["view"], 0.28)}
+        return {"palette": {"neutral": t["view"], "ink": t["text"], "primary": t["accent"], "accent": t["link"],
+                            "interactive": t["link"], "success": t["green"], "warning": t["yellow"], "error": t["red"],
+                            "info": t["blue"]},
+                # icon-base is only for the submenu arrows and, at 16%, the big wordmark of an empty session: keep it faint
+                "overrides": named(older) | {"icon-base": t["view" if mode == "dark" else "border"]}, "v2Overrides": colors}
+    blue = accent == "Blue"
+    return {"$schema": "https://opencode.ai/desktop-theme.json", "id": "vitro" if blue else f"vitro-{accent.lower()}",
+            "name": "Vitro" if blue else f"Vitro {accent}", "light": variant("light"), "dark": variant("dark")}
+
+
 def outputs():
     files = {"orca-plugin.json": orca_manifest(), "vscode/package.json": vscode_package(),
              "qbittorrent/config.json": qbittorrent(), "obsidian/Vitro/theme.css": obsidian(),
@@ -407,6 +456,9 @@ def outputs():
                                               "author": "jvwaldrich0", "authorUrl": "https://github.com/jvwaldrich0"},
              "zed/vitro.json": {"$schema": "https://zed.dev/schema/themes/v0.2.0.json", "name": "Vitro",
                                 "author": "jvwaldrich0", "themes": [zed(m) for m in MODES]}}
+    for accent in ACCENTS:
+        body = opencode(accent)
+        files[f"opencode/{body['id']}.json"] = body
     for mode in MODES:
         files[f"orca/terminal-{mode}.json"] = orca_terminal(mode)
         files[f"vscode/themes/vitro-{mode}.json"] = vscode(mode)
