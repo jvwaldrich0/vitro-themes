@@ -449,6 +449,41 @@ def opencode(accent):
             "name": "Vitro" if blue else f"Vitro {accent}", "light": variant("light"), "dark": variant("dark")}
 
 
+def craft(accent):
+    """One theme with both modes, in the format of the Craft suite: PdfCraft reads it, and what isn't here is derived there."""
+    def pins(mode):
+        t = theme(mode, accent)
+        dark = mode == "dark"
+        pressed = mix(t["text"], t["window"], 0.1)
+        away = "#000000" if t["on"].lower() == "#ffffff" else "#ffffff"  # under the pointer, a button never comes closer to its text
+        colors = {"surface.background": t["view" if dark else "window"], "surface.canvas": t["view" if dark else "alt"],
+                  "surface.chrome": t["window"], "surface.panel": t["window"], "surface.raised": t["raised"],
+                  "surface.sunken": t["view"],
+                  "text.normal": t["text"], "text.muted": t["soft"], "text.faint": t["muted"],
+                  "line.border": t["border"], "line.divider": t["hover"] if dark else t["border"],
+                  "line.focus": t["accent"] if contrast(t["accent"], t["window"]) >= 3 else t["link"],
+                  "accent.solid": t["accent"], "accent.hover": mix(away, t["accent"], 0.08), "accent.pressed": mix(away, t["accent"], 0.16),
+                  "accent.strong": t["accent"], "accent.text": t["link"], "accent.soft": t["active"],
+                  "text.on_accent": t["on"], "text.on_strong": t["on"],
+                  "state.hover": t["hover"], "state.pressed": pressed, "state.selected": t["active"],
+                  "state.selected_hover": mix(t["accent"], t["window"], 0.32)}
+        for status, color in {"good": "green", "warn": "yellow", "bad": "red", "info": "blue"}.items():
+            colors[f"status.{status}.fg"] = t[color]
+        for name in ("text.normal", "text.muted", "text.faint", "accent.text"):
+            for ground in ("background", "panel", "raised", "sunken") + (("canvas",) if name != "accent.text" else ()):
+                assert contrast(colors[name], colors[f"surface.{ground}"]) >= 4.5, (mode, accent, name, ground)
+        for ground in ("state.hover", "state.pressed", "state.selected", "state.selected_hover"):
+            assert contrast(t["text"], colors[ground]) >= 4.5 and contrast(t["soft"], colors[ground]) >= 4.5, (mode, accent, ground)
+        assert contrast(t["muted"], pressed) >= 4.5 and contrast(colors["line.focus"], t["window"]) >= 3, (mode, accent)
+        # The yellow is also laid over what the search found in the page: the dark one of light text would hide the word.
+        return {"seeds": {"neutral": t["window"], "accent": t["accent"],
+                          "status": {"good": t["green"], "warn": theme("dark", accent)["yellow"], "bad": t["red"], "info": t["blue"]}}} | colors
+    blue = accent == "Blue"
+    light, dark = pins("light"), pins("dark")
+    return {"schema": "craft-design-theme", "schema_version": 1, "id": "vitro" if blue else f"vitro-{accent.lower()}",
+            "name": "Vitro" if blue else f"Vitro {accent}", "version": 1, "seeds": dark["seeds"], "light": light, "dark": dark}
+
+
 def outputs():
     files = {"orca-plugin.json": orca_manifest(), "vscode/package.json": vscode_package(),
              "qbittorrent/config.json": qbittorrent(), "obsidian/Vitro/theme.css": obsidian(),
@@ -459,6 +494,8 @@ def outputs():
     for accent in ACCENTS:
         body = opencode(accent)
         files[f"opencode/{body['id']}.json"] = body
+        body = craft(accent)
+        files[f"craft/{body['id']}.json"] = body
     for mode in MODES:
         files[f"orca/terminal-{mode}.json"] = orca_terminal(mode)
         files[f"vscode/themes/vitro-{mode}.json"] = vscode(mode)

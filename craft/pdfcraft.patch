@@ -1,0 +1,218 @@
+diff --git a/apps/pdfcraft/src/main.rs b/apps/pdfcraft/src/main.rs
+index 24becc3..1e13a7c 100644
+--- a/apps/pdfcraft/src/main.rs
++++ b/apps/pdfcraft/src/main.rs
+@@ -718,6 +718,7 @@ fn app_creator<'a>(
+             set_taskbar_icon(window);
+         }
+         app.set_startup_update_check(!is_nightly());
++        app.open_suite(&cc.egui_ctx);
+         app.printer_source = Some(pdfcraft_ui_egui::system_printers());
+         app.two_sided_source = Some(pdfcraft_ui_egui::system_two_sided());
+         app.os_key_store_ids = cfg!(any(target_os = "macos", target_os = "windows"));
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index d5ff9df..d262e35 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -327,6 +327,7 @@ impl PdfCraftApp {
+             // A fresh install follows the desktop's appearance (#1248); saved settings override.
+             theme_preference: craft::theme::ModeChoice::System,
+             suite: craft::theme_store::SuiteClient::memory(),
++            themes: [None, None],
+             reading_colors: Default::default(),
+             show_page_edge_shadows: true,
+             show_rulers: false,
+@@ -377,7 +378,8 @@ impl PdfCraftApp {
+             last_session: Default::default(),
+             session_keeper: Default::default(),
+             reload_changed_files: true,
+-            update_check_at_start: true,
++            // Off in this modified build, which an update would replace; Preferences turns it on.
++            update_check_at_start: false,
+             at_exit: None,
+             #[cfg(target_os = "windows")]
+             save_window_placement: None,
+@@ -585,7 +587,10 @@ impl PdfCraftApp {
+             .density(craft::theme::Size::Comfortable)
+             .direction(direction)
+             .scale(Scale::new(crate::ui_scale::zoom(self.ui_scale, system, native)));
+-        if let Ok(theme) = craft::theme::ThemeId::parse("craft.graphite") {
++        let dark = root.resolved(ctx).mode == craft::theme::Mode::Dark;
++        if let Some(theme) = &self.themes[usize::from(dark)] {
++            root = root.library_theme(Arc::clone(theme));
++        } else if let Ok(theme) = craft::theme::ThemeId::parse(prefs::GRAPHITE) {
+             root.set_theme(theme);
+         }
+         root.sizes = Arc::clone(sizes);
+diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
+index a273db8..67f4b70 100644
+--- a/crates/ui-egui/src/app/frame.rs
++++ b/crates/ui-egui/src/app/frame.rs
+@@ -16,6 +16,7 @@ impl PdfCraftApp {
+             self.set_title_bar_choice(ctx, self.title_bar_choice);
+         }
+         self.control_before_input(ctx);
++        self.sync_suite();
+         embed::before_input(ctx, |output| {
+             for fired in &output.fired {
+                 self.run_fired(ctx, fired);
+diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
+index 5d20f29..e7bcfe7 100644
+--- a/crates/ui-egui/src/app/prefs.rs
++++ b/crates/ui-egui/src/app/prefs.rs
+@@ -1,6 +1,6 @@
+ use super::settings::{self, PdfCraftSettings};
+ use super::{PdfCraftApp, RedactPrefs, Session, actions_ui, canvas, combine_ui, fill_sign, i18n, print_paper, print_ui, stamps_ui, ui_scale};
+-use craft::theme::ModeChoice;
++use craft::theme::{ModeChoice, ThemeId, ThemePair};
+ use craft::window::policy::TitleBarPref;
+ use pdfcraft_engine::print::names as print_names;
+ 
+@@ -17,6 +17,10 @@ pub(crate) fn date_text_for_pdf(session: &Session) -> Result<String, String> {
+     session.today_text_for_pdf(None, Some(lang))
+ }
+ 
++/// PdfCraft's own colours, and the theme of Vitro Themes, shown when it is in the suite's folder and nothing was chosen.
++pub(super) const GRAPHITE: &str = "craft.graphite";
++const VITRO: &str = "vitro";
++
+ /// The longest author name kept (Preferences ▸ Identity, restored settings).
+ pub(crate) const MAX_AUTHOR_CHARS: usize = 200;
+ 
+@@ -78,17 +82,49 @@ impl PdfCraftApp {
+         self.animation_effects = motion;
+     }
+ 
++    /// Opens the folder of themes the Craft apps share (`~/.config/ArtCraft/themes`) and follows it.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn open_suite(&mut self, ctx: &egui::Context) {
++        use craft::theme_store::{StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
++        let ctx = ctx.clone();
++        let vitro = ThemeId::parse(VITRO).ok().map(ThemePair::same);
++        let options = StoreOptions::new(concat!("pdfcraft ", env!("CARGO_PKG_VERSION"))).app_theme(vitro);
++        self.suite = SuiteClient::new(SuiteWatch::open(&SuiteDir::resolve(false), options, move || ctx.request_repaint()));
++    }
++
++    /// Takes the themes again when the folder or the choice changed: one atomic load otherwise.
++    pub(crate) fn sync_suite(&mut self) {
++        if self.suite.sync() {
++            self.themes = self.suite_themes().map(|id| id.and_then(|id| self.suite.theme(&id)).map(std::sync::Arc::new));
++        }
++    }
++
++    /// The themes of light and dark mode: the suite's choice, else Vitro's when it is installed, else PdfCraft's.
++    fn suite_themes(&self) -> [Option<ThemeId>; 2] {
++        let shown = self.suite.shown();
++        [shown.theme_light, shown.theme_dark].map(|chosen| {
++            let known = |id: &ThemeId| self.suite.has_theme(id);
++            chosen.filter(known).or_else(|| [VITRO, GRAPHITE].into_iter().filter_map(|id| ThemeId::parse(id).ok()).find(known))
++        })
++    }
++
+     /// The suite as Preferences ▸ Appearance shows it: the app's own mode and motion over the
+-    /// in-memory suite's themes.
++    /// suite's themes.
+     pub(crate) fn suite_view(&self) -> craft::theme_store::SuiteView {
+         let mut view = self.suite.view();
++        [view.shown.theme_light, view.shown.theme_dark] = self.suite_themes();
+         view.shown.mode = Some(self.theme_preference);
+         view.shown.motion = Some(self.animation_effects);
+         view
+     }
+ 
+-    /// Applies what the Appearance page changed to the app's own settings.
++    /// Applies what the Appearance page changed to the app's own settings, and the themes to the suite's.
+     pub(crate) fn apply_selection(&mut self, change: craft::theme_store::SelectionChange) {
++        self.suite.change(craft::theme_store::SelectionChange {
++            theme_light: change.theme_light,
++            theme_dark: change.theme_dark,
++            ..Default::default()
++        });
+         if let Some(mode) = change.mode {
+             self.set_theme_preference(mode);
+         }
+diff --git a/crates/ui-egui/src/brand.rs b/crates/ui-egui/src/brand.rs
+index ff05745..7240be7 100644
+--- a/crates/ui-egui/src/brand.rs
++++ b/crates/ui-egui/src/brand.rs
+@@ -1,13 +1,13 @@
+-//! The ArtCraft mark and wordmarks, drawn from the SVGs in `docs/brand/` exactly as shipped (AGENTS.md §1.2: the
+-//! logos are used unmodified). The pictures come from the framework's SVG source, which bounds the decode and draws
++//! PdfCraft's own icon, where the releases show the ArtCraft mark: `docs/brand/LICENSE-brand.txt` asks modified
++//! versions to remove it. The pictures come from the framework's SVG source, which bounds the decode and draws
+ //! nothing for bytes it cannot read.
+ 
+ use craft::ui::contract::Show as _;
+ use craft::ui::display::{Picture, PictureSize};
+ 
+-const MARK: &[u8] = include_bytes!("../../../docs/brand/artcraft-mark.svg");
++pub(crate) const MARK: &[u8] = include_bytes!("../../../assets/app-icon/pdfcraft-small.svg");
+ 
+-/// The square ArtCraft mark at `size`.
++/// The square icon at `size`.
+ pub(crate) fn mark(ui: &mut egui::Ui, size: PictureSize) {
+-    let _ = Picture::svg("ArtCraft".to_string(), MARK).extent(size).show(ui);
++    let _ = Picture::svg("PdfCraft".to_string(), MARK).extent(size).show(ui);
+ }
+diff --git a/crates/ui-egui/src/dialogs/about.rs b/crates/ui-egui/src/dialogs/about.rs
+index 5299221..db23236 100644
+--- a/crates/ui-egui/src/dialogs/about.rs
++++ b/crates/ui-egui/src/dialogs/about.rs
+@@ -5,23 +5,15 @@ use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutT
+ 
+ use crate::PdfCraftApp;
+ 
+-/// The ArtCraft mark, unmodified (AGENTS.md §1.2); the framework draws it through its SVG picture.
+-const MARK: &[u8] = include_bytes!("../../../../docs/brand/artcraft-mark.svg");
+-/// The ArtCraft wordmark for a light theme.
+-const LOGO: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo.svg");
+-/// The ArtCraft wordmark for a dark theme, which the light one would not read on.
+-const LOGO_WHITE: &[u8] = include_bytes!("../../../../docs/brand/artcraft-logo-white.svg");
+-
+-/// What the About tab shows: PdfCraft's name, blurb and version, the ArtCraft brand, and the community links.
++/// What the About tab shows: PdfCraft's name, blurb and version, and the community links.
+ fn info() -> AboutInfo {
+     let info = AboutInfo::new(
+         "PdfCraft",
+         tl!("A clean-room, open-source PDF application written in Rust. MIT OR Apache-2.0."),
+         pdfcraft_engine::build_info::version(),
+     )
+-    .mark(AboutImage::svg("ArtCraft", MARK))
+-    .part_of(AboutImage::svg("ArtCraft", LOGO).dark(LOGO_WHITE))
+-    .built_with("Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
++    .mark(AboutImage::svg("PdfCraft", crate::brand::MARK))
++    .built_with("Modified build: PdfCraft by the ArtCraft team, with the themes of Vitro Themes, who are not part of that team · Rendering: hayro (bootstrap) · UI: egui · Icons: Lucide (ISC) · Fonts: Inter, JetBrains Mono, Dancing Script (OFL)");
+     info.links(pdfcraft_engine::links::LINKS.iter().enumerate().map(|(i, l)| {
+         let label = if i == 0 { tl!("Join our Discord") } else { tl!(l.label) };
+         AboutLink::new(label.to_string(), l.url).icon(IconId::new(l.icon))
+diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dialogs/preferences.rs
+index 9544833..2b8ecb2 100644
+--- a/crates/ui-egui/src/dialogs/preferences.rs
++++ b/crates/ui-egui/src/dialogs/preferences.rs
+@@ -147,7 +147,7 @@ impl PrefsDraft {
+             reopen_last_session: false,
+             restore_last_view: true,
+             reload_changed_files: true,
+-            update_check_at_start: true,
++            update_check_at_start: false,
+             show_secured_notice: true,
+             recent_limit: crate::RECENT_FILES_DEFAULT,
+             system_title_bar: false,
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 8a35f51..58f9870 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -328,9 +328,11 @@ pub struct PdfCraftApp {
+     pub(crate) hotbar: hotbar::Hotbar,
+     /// Preferences ▸ Appearance: light, dark, or as the system says.
+     pub theme_preference: craft::theme::ModeChoice,
+-    /// The suite the Appearance page reads its themes from: an in-memory one, as PdfCraft keeps
+-    /// its own appearance in its settings rather than in the suite's shared selection.
++    /// The suite the Appearance page reads its themes from: in memory until the desktop app opens
++    /// the folder ([`Self::open_suite`]). PdfCraft keeps its mode and motion in its own settings.
+     pub(crate) suite: craft::theme_store::SuiteClient,
++    /// The themes of light and of dark mode in the suite's folder; `None` shows PdfCraft's own colours.
++    pub(crate) themes: [Option<std::sync::Arc<craft::theme::ThemeDef>>; 2],
+     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
+     /// document, and documents open with it (Acrobat's Replace Document Colors).
+     pub reading_colors: pdfcraft_render::ReadingColors,

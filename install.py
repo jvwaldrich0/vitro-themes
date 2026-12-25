@@ -5,8 +5,11 @@
 install.py [app...]           every app below that is installed, or only the ones named
 install.py --remove [app...]  put back what was there
 
-Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode
+Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft
+
+pdfcraft reads no themes as it comes, so naming it builds a modified one from source, which takes a while.
 """
+import hashlib
 import json
 import os
 import re
@@ -14,6 +17,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -21,7 +26,12 @@ HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
 UNDO = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "vitro-themes/undo.json"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache")
 CODES = {"code": "Code", "code-insiders": "Code - Insiders", "codium": "VSCodium"}
+# The source of each Craft app and what its releases are built with, by commit: a tag can move.
+CRAFT = {"pdfcraft": {"pdfcraft": "1955e5635f37405e001a086eb00f06762d3296a7",  # v0.23.2
+                      "craft-i18n": "866aff71dd63d8369eb100b9c432b5af1400c22a",
+                      "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"}}
 
 undo = json.loads(UNDO.read_text()) if UNDO.exists() else {}
 
@@ -167,6 +177,94 @@ def opencode():
     return "installed. Choose it in OpenCode: Settings, Appearance"
 
 
+def craft_paths(app):
+    return [DATA / "vitro-themes" / app, DATA / f"applications/ai.storyteller.{app}.desktop", HOME / ".local/bin" / app]
+
+
+def download(url, sha256, path):
+    # creativecommons.org refuses the name that Python gives itself
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "vitro-themes"}), timeout=60) as answer:
+        body = answer.read()
+    if hashlib.sha256(body).hexdigest() != sha256:
+        sys.exit(f"{url} isn't the file it should be")
+    path.write_bytes(body)
+
+
+def build(app, source, target):
+    """Builds in a box that sees the system and the source, and has no network, home or session."""
+    rust = subprocess.run(["rustc", "--print", "sysroot"], check=True, capture_output=True, text=True).stdout.strip()
+    env = os.environ | {"CARGO_HOME": str(source / "cargo")}
+    subprocess.run([f"{rust}/bin/cargo", "fetch", "--locked"], cwd=source / app, env=env, check=True)
+    settings = {"PATH": f"{rust}/bin:/usr/bin:/bin", "HOME": "/tmp", "CARGO_HOME": source / "cargo", "CARGO_TARGET_DIR": source / "target",
+                # five at once needed over 8 GB of memory
+                "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), "PDFCRAFT_BUILD_LABEL": "vitro", "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+                "CRAFT_I18N_DIR": source / "craft-i18n", "CRAFT_I18N_REQUIRED": 1,
+                "CRAFT_FONTS_DIR": source / "craft-fonts", "CRAFT_FONTS_REQUIRED": 1}
+    box = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr"]
+    for folder in ("/bin", "/sbin", "/lib", "/lib64", "/etc/alternatives", "/etc/ld.so.cache"):
+        box += ["--ro-bind-try", folder, folder]
+    box += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", rust, rust, "--bind", source, source, "--chdir", source / app]
+    for key, value in settings.items():
+        box += ["--setenv", key, str(value)]
+    subprocess.run([*box, "cargo", "build", "--release", "--locked", "--offline", "-p", app], check=True)
+    (target / "bin").mkdir(parents=True)
+    shutil.copy(source / "target/release" / app, target / "bin")
+
+
+def craft(app):
+    """The app built from its source with our patch, which makes it read the themes, and the themes."""
+    home, entry, command = craft_paths(app)
+    patch = ROOT / f"craft/{app}.patch"
+    recipe = json.dumps(CRAFT[app]) + patch.read_text()
+    if not home.exists() and (other := [path for path in (entry, command) if path.exists() or path.is_symlink()]):
+        return f"skipped: {other[0]} is from another install"
+    if not (home / "recipe").exists() or (home / "recipe").read_text() != recipe:
+        if missing := [tool for tool in ("git", "rustc", "cc", "bwrap") if not shutil.which(tool)]:
+            return f"skipped: it is built from source, and this needs {', '.join(missing)}"
+        CACHE.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=CACHE, prefix="vitro-themes-") as temp:
+            source, target = Path(temp), Path(temp) / "installed"
+            for name, commit in CRAFT[app].items():
+                git = ["git", "-C", source / name]
+                subprocess.run(["git", "init", "-q", source / name], check=True)
+                subprocess.run([*git, "fetch", "-q", "--depth", "1", f"https://github.com/storytold/{name}", commit], check=True)
+                subprocess.run([*git, "-c", "advice.detachedHead=false", "checkout", "-q", commit], check=True)
+            subprocess.run(["git", "-C", source / app, "apply", patch], check=True)
+            doc, models = target / "share/doc" / app, target / "share" / app / "models"
+            models.mkdir(parents=True)
+            for model in tomllib.loads((source / app / "ATTRIBUTION.toml").read_text())["fetched"]:
+                if model["kind"] == "model":
+                    download(model["url"], model["sha256"], models / model["file"])
+                    download(model["licence_url"], model["licence_sha256"], models / f"{model['file']}.LICENCE.txt")
+            build(app, source, target)
+            shutil.copytree(source / app / "licenses", doc / "licenses")
+            shutil.copytree(source / "craft-fonts/fonts", doc / "fonts", ignore=lambda _, names: [n for n in names if n.endswith((".ttf", ".otf"))])
+            for name in ("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "ATTRIBUTION.md", "ATTRIBUTION.toml"):
+                shutil.copy(source / app / name, doc)
+            shutil.copy(patch, doc)
+            shutil.copy(source / app / f"assets/app-icon/hicolor/scalable/apps/ai.storyteller.{app}.svg", target / "icon.svg")
+            shutil.copy(source / app / f"packaging/linux/ai.storyteller.{app}.desktop", target / "upstream.desktop")
+            # Its updater takes a folder with this file for a build of one's own, and doesn't replace what is in it.
+            (target / ".rustc_info.json").touch()
+            (target / "recipe").write_text(recipe)
+            shutil.rmtree(home, ignore_errors=True)
+            home.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(target, home)
+    # No types of file in the entry: with them, it could become the application that opens them.
+    lines = [line for line in (home / "upstream.desktop").read_text().splitlines() if not line.startswith(("MimeType=", "TryExec="))]
+    text = re.sub(r"^Exec=\w+", lambda _: f'Exec="{home}/bin/{app}"', "\n".join(lines) + "\n", flags=re.M)
+    text = re.sub(r"^Icon=.*", lambda _: f"Icon={home}/icon.svg", text, flags=re.M)
+    write(entry, re.sub(r"^Name=(.*)", r"Name=\1 (Vitro)", text, flags=re.M))
+    command.parent.mkdir(parents=True, exist_ok=True)
+    command.unlink(missing_ok=True)
+    command.symlink_to(home / "bin" / app)
+    library = CONFIG / "ArtCraft/themes/library"
+    library.mkdir(parents=True, exist_ok=True)
+    for theme in (ROOT / "craft").glob("*.json"):
+        shutil.copy(theme, library)
+    return "on, dark or light as the system. The other colors are in Preferences, Appearance"
+
+
 def remove(app):
     if app in ("vlc", "qbittorrent") and running(app):
         return "skipped: close it and run this again"
@@ -183,6 +281,9 @@ def remove(app):
     ours = {"zed": [CONFIG / "zed/themes/vitro.json"], "qbittorrent": [DATA / "vitro-themes/qbittorrent"],
             "konsole": [DATA / "konsole" / f.name for f in (ROOT / "konsole").iterdir()],
             "opencode": [CONFIG / "opencode/themes" / f.name for f in (ROOT / "opencode").iterdir()],
+            # only what we built: without it, the entry and the command are of another install
+            **{name: [*craft_paths(name), *(CONFIG / "ArtCraft/themes/library" / f.name for f in (ROOT / "craft").glob("*.json"))]
+               for name in CRAFT if craft_paths(name)[0].exists()},
             "obsidian": [vault / ".obsidian/themes/Vitro" for vault in vaults()] if app == "obsidian" else []}
     for path in ours.get(app, []):
         shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
@@ -191,7 +292,8 @@ def remove(app):
 
 APPS = {"orca": (orca, ["orca"]), "vscode": (vscode, list(CODES)), "zed": (zed, ["zeditor", "zed", "zed-editor"]),
         "konsole": (konsole, ["konsole"]), "vlc": (vlc, ["vlc"]), "qbittorrent": (qbittorrent, ["qbittorrent"]),
-        "obsidian": (obsidian, ["obsidian"]), "opencode": (opencode, ["opencode-desktop"])}
+        "obsidian": (obsidian, ["obsidian"]), "opencode": (opencode, ["opencode-desktop"]),
+        **{name: (lambda name=name: craft(name), [str(craft_paths(name)[0] / "bin" / name)]) for name in CRAFT}}
 
 if __name__ == "__main__":
     names = [arg for arg in sys.argv[1:] if arg != "--remove"]
@@ -201,7 +303,7 @@ if __name__ == "__main__":
         install, commands = APPS[name]
         if "--remove" in sys.argv:
             print(f"{name}: {remove(name)}")
-        elif any(map(shutil.which, commands)):
+        elif any(map(shutil.which, commands)) or name in CRAFT and names:
             print(f"{name}: {install()}")
         elif names:
             print(f"{name}: not found")
