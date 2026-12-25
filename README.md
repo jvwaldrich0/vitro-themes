@@ -117,7 +117,7 @@ It downloads the source of PdfCraft 0.23.2, applies [one small patch](craft/pdfc
 - Choose the color in Preferences, under Appearance: one for light and one for dark. The choice stays in `~/.config/ArtCraft/themes`, the folder of the suite, and any theme you put in its `library` is there too.
 - It doesn't become the application for PDF files. For that, choose it in the settings of your desktop.
 - It doesn't look for updates when it starts, unless you turn that on. A new version comes with a new version of this repository.
-- It starts as fast as the original release and uses 4% more memory (218 MB against 208, with a small document open).
+- It starts as fast as the original release and uses the same memory: 120 ms and 230 MB for both, with a small document open.
 - The logos of ArtCraft aren't in it, as [their license](https://github.com/storytold/pdfcraft/blob/v0.23.2/docs/brand/LICENSE-brand.txt) asks of modified versions.
 - `./install.py --remove pdfcraft` takes the application and the themes out. Your PdfCraft preferences stay.
 
