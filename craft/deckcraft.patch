@@ -228,7 +228,7 @@ index 8146697..c917a3e 100644
          .clicked()
  }
 diff --git a/crates/ui-egui/src/backstage/info.rs b/crates/ui-egui/src/backstage/info.rs
-index 5a9ed4a..5720550 100644
+index 5a9ed4a..084a2b5 100644
 --- a/crates/ui-egui/src/backstage/info.rs
 +++ b/crates/ui-egui/src/backstage/info.rs
 @@ -36,7 +36,7 @@ pub(super) fn info(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
@@ -240,7 +240,15 @@ index 5a9ed4a..5720550 100644
      match &path {
          Some(p) => dim(ui, p),
          None => dim(ui, "Not saved yet"),
-@@ -238,11 +238,7 @@ pub(super) fn about(app: &mut SlideApp, ui: &mut Ui) {
+@@ -222,6 +222,7 @@ pub(super) fn about(app: &mut SlideApp, ui: &mut Ui) {
+             });
+             dim(ui, &crate::dialogs::version_line());
+             dim(ui, "Open source under MIT OR Apache-2.0. Not affiliated with Microsoft.");
++            dim(ui, "Modified build, with the themes of Vitro Themes. Not made by the ArtCraft team.");
+             ui.add_space(14.0);
+             if task(ui, Icon::Help, "Credits", "Credits", "The people and models who built DeckCraft.", true) {
+                 let _ = app.run("app.about", json!({}));
+@@ -238,11 +239,7 @@ pub(super) fn about(app: &mut SlideApp, ui: &mut Ui) {
                  .width(260.0)
                  .selected_text(if dark { "Dark" } else { "Light" })
                  .show_ui(ui, |ui| {
