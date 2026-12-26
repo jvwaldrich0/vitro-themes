@@ -475,6 +475,9 @@ def craft(accent):
         for ground in ("state.hover", "state.pressed", "state.selected", "state.selected_hover"):
             assert contrast(t["text"], colors[ground]) >= 4.5 and contrast(t["soft"], colors[ground]) >= 4.5, (mode, accent, ground)
         assert contrast(t["muted"], pressed) >= 4.5 and contrast(colors["line.focus"], t["window"]) >= 3, (mode, accent)
+        # DeckCraft's own shades, the shares of craft/deckcraft.patch: its text and icons on controls, and the soft and faint text on rows
+        for name, share in {"text": 0.32, "soft": 0.12, "muted": 0.07}.items():
+            assert contrast(t[name], mix(t["text"], t["raised"], share)) >= 4.5, (mode, accent, name, share)
         # The yellow is also laid over what the search found in the page: the dark one of light text would hide the word.
         return {"seeds": {"neutral": t["window"], "accent": t["accent"],
                           "status": {"good": t["green"], "warn": theme("dark", accent)["yellow"], "bad": t["red"], "info": t["blue"]}}} | colors

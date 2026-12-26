@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Installs in an empty home with stand-in programs, twice, then removes: every setting must come back as it was."""
 import hashlib
+import itertools
 import json
 import os
 import subprocess
@@ -10,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CRAFT = {"pdfcraft": "PdfCraft", "wordcraft": "WordCraft"}
+CRAFT = {"pdfcraft": "PdfCraft", "wordcraft": "WordCraft", "deckcraft": "DeckCraft"}
 subprocess.run([sys.executable, ROOT / "build.py", "--check"], check=True)
 
 with tempfile.TemporaryDirectory() as temp:
@@ -34,9 +35,9 @@ with tempfile.TemporaryDirectory() as temp:
     for app, name in CRAFT.items():
         (source / f"packaging/linux/ai.storyteller.{app}.desktop").write_text(
             f"[Desktop Entry]\nName={name}\nExec={app} %U\nTryExec={app}\nIcon=a\nMimeType=application/pdf;\n")
-    # WordCraft has neither the list of models nor the folder of licenses
+    # WordCraft and DeckCraft have no list of models, and WordCraft no folder of licenses
     (programs / "git").write_text(f'#!/bin/sh\n[ "$1" = init ] && cp -r {source} "$3"\n'
-                                  'case "$1 $3" in "init "*/wordcraft) rm -r "$3/licenses" "$3/ATTRIBUTION.toml";; esac\n'
+                                  'case "$1 $3" in "init "*/wordcraft) rm -r "$3/licenses" "$3/ATTRIBUTION.toml";; "init "*/deckcraft) rm "$3/ATTRIBUTION.toml";; esac\n'
                                   f'echo "$*" >> {home}/git.log\n')
     (programs / "rustc").write_text(f"#!/bin/sh\necho {home}\n")
     (programs / "cargo").write_text("#!/bin/sh\n")
@@ -65,7 +66,7 @@ with tempfile.TemporaryDirectory() as temp:
     def install(*args):
         subprocess.run([sys.executable, ROOT / "install.py", *args], env=env, check=True, stdout=subprocess.DEVNULL)
 
-    apps = "orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft".split()
+    apps = "orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft".split()
     commands = {app: home / ".local/bin" / app for app in CRAFT}
     entries = {app: home / f".local/share/applications/ai.storyteller.{app}.desktop" for app in CRAFT}
     library = home / ".config/ArtCraft/themes/library"
@@ -79,15 +80,17 @@ with tempfile.TemporaryDirectory() as temp:
     install()
     assert not any(command.exists() for command in commands.values()), "built without being named"
 
-    # the Craft apps share the themes: the first one removed leaves them for the other
-    for first, last in (tuple(CRAFT), tuple(CRAFT)[::-1]):
-        install(first, last)
-        kept = {path: path.read_bytes() for path in library.iterdir()} | {entries[last]: entries[last].read_bytes()}
-        install("--remove", first)
-        assert len(kept) == 6 and kept == {path: path.read_bytes() for path in kept}, f"removing {first} changed {last}"
-        assert commands[last].exists() and not commands[first].is_symlink() and not entries[first].exists()
-        install("--remove", last)
-        assert not list(library.iterdir()) and not commands[last].is_symlink() and not entries[last].exists()
+    # the Craft apps share the themes: they stay until the last one is removed
+    for order in itertools.permutations(CRAFT):
+        install(*order)
+        for done, app in enumerate(order, 1):
+            kept = {path: path.read_bytes() for path in (*library.iterdir(), *(entries[other] for other in order[done:]))}
+            install("--remove", app)
+            assert not commands[app].is_symlink() and not entries[app].exists()
+            if done < len(order):
+                assert len(kept) == 5 + len(order) - done and kept == {path: path.read_bytes() for path in kept}, f"removing {app} changed another"
+                assert all(commands[other].exists() for other in order[done:])
+        assert not list(library.iterdir())
     (home / "git.log").unlink()
 
     install(*apps)
@@ -104,6 +107,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert json.loads(after["vault2/.obsidian/appearance.json"]) == {"cssTheme": "Vitro", "accentColor": "#123456"}
     assert log == (home / "git.log").read_text(), "a second install built it again"
     assert "1955e5635f37405e001a086eb00f06762d3296a7" in log and "e059dd7ec2d5477a367195d7789ad085a39a8368" in log
+    assert "99f845c691382f9d6e38d224cd19b617ac49096d" in log
     built = {app: command.resolve().parent.parent for app, command in commands.items()}
     for app, name in CRAFT.items():
         assert commands[app].read_text() == f"built {app}\n" and f"{app}.patch" in log

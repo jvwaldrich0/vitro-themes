@@ -5,9 +5,9 @@
 install.py [app...]           every app below that is installed, or only the ones named
 install.py --remove [app...]  put back what was there
 
-Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft
+Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft
 
-pdfcraft and wordcraft read no themes as they come, so naming one builds a modified one from source, which takes a while.
+pdfcraft, wordcraft and deckcraft read no themes as they come, so naming one builds a modified one from source, which takes a while.
 """
 import hashlib
 import json
@@ -34,8 +34,11 @@ CRAFT = {"pdfcraft": {"pdfcraft": "1955e5635f37405e001a086eb00f06762d3296a7",  #
                       "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"},
          "wordcraft": {"wordcraft": "e059dd7ec2d5477a367195d7789ad085a39a8368",  # v0.22.0
                        "craft-i18n": "02f5956811881daad9ea25c87501671b1e140a97",
-                       "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"}}
-WHERE = {"pdfcraft": "Preferences, Appearance", "wordcraft": "View, Interface Theme"}
+                       "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"},
+         "deckcraft": {"deckcraft": "99f845c691382f9d6e38d224cd19b617ac49096d",  # v0.20.0
+                       "craft-fonts": "37827adc41fd165f9a9234ac40f94dbad353aa69"}}
+WHERE = {"pdfcraft": "Preferences, Appearance", "wordcraft": "View, Interface Theme",
+         "deckcraft": "View, Interface Theme"}
 
 undo = json.loads(UNDO.read_text()) if UNDO.exists() else {}
 
@@ -202,7 +205,7 @@ def build(app, source, target):
     settings = {"PATH": f"{rust}/bin:/usr/bin:/bin", "HOME": "/tmp", "CARGO_HOME": source / "cargo", "CARGO_TARGET_DIR": source / "target",
                 # five at once needed over 8 GB of memory
                 "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), "PDFCRAFT_BUILD_LABEL": "vitro", "WORDCRAFT_BUILD_SHA": "vitro",
-                "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+                "DECKCRAFT_BUILD_SHA": "vitro", "CARGO_PROFILE_RELEASE_STRIP": "symbols",
                 "CRAFT_I18N_DIR": source / "craft-i18n", "CRAFT_I18N_REQUIRED": 1,
                 "CRAFT_FONTS_DIR": source / "craft-fonts", "CRAFT_FONTS_REQUIRED": 1}
     box = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr"]

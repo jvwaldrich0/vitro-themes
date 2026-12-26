@@ -1,0 +1,633 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 14a2dd6..84771ae 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1409,6 +1409,18 @@ dependencies = [
+  "smallvec",
+ ]
+ 
++[[package]]
++name = "craft-theme-store"
++version = "0.1.0"
++source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
++dependencies = [
++ "craft-atomic",
++ "craft-theme",
++ "dirs",
++ "serde",
++ "serde_json",
++]
++
+ [[package]]
+ name = "craft-tracked"
+ version = "0.1.0"
+@@ -2003,6 +2015,7 @@ dependencies = [
+  "craft-host",
+  "craft-keymap",
+  "craft-theme",
++ "craft-theme-store",
+  "craft-ui",
+  "craft-update",
+  "craft-window",
+diff --git a/Cargo.toml b/Cargo.toml
+index 56a167d..8df0e06 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -82,6 +82,7 @@ craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9b
+ craft-host = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "=0.1.0" }
+ craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "=0.1.0" }
+ craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "=0.1.0" }
++craft-theme-store = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "=0.1.0" }
+ craft-window = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "=0.1.0" }
+ i_overlay = "9"
+ quick-xml = "0.41"
+diff --git a/apps/deckcraft/src/main.rs b/apps/deckcraft/src/main.rs
+index 7641870..a7f4c31 100644
+--- a/apps/deckcraft/src/main.rs
++++ b/apps/deckcraft/src/main.rs
+@@ -416,7 +416,8 @@ fn main() -> eframe::Result {
+             load_prefs(&mut app);
+             if !nightly {
+                 // Nightly is managed by ArtCraft Launcher: no self-update prompt or stable feed.
+-                app.enable_update_checks();
++                // No check for updates at start in this modified build; Help › Check for Updates still asks.
++                app.open_suite(&cc.egui_ctx);
+             }
+             // AutoRecover: reopen what a previous run left unsaved, then keep it current.
+             if std::env::var_os("DECKCRAFT_NO_RECOVERY").is_none() {
+diff --git a/crates/ui-egui/Cargo.toml b/crates/ui-egui/Cargo.toml
+index dfcd6c5..6807fce 100644
+--- a/crates/ui-egui/Cargo.toml
++++ b/crates/ui-egui/Cargo.toml
+@@ -24,6 +24,7 @@ craft-ui = { workspace = true }
+ craft-host = { workspace = true }
+ craft-keymap = { workspace = true }
+ craft-theme = { workspace = true }
++craft-theme-store = { workspace = true }
+ craft-window = { workspace = true }
+ serde = { workspace = true }
+ serde_json = { workspace = true }
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index 845f591..5db988e 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -20,6 +20,7 @@ mod ime;
+ mod input;
+ mod keys;
+ mod playback;
++mod suite;
+ 
+ #[cfg(test)]
+ pub(crate) use clipboard::{OBJECTS_MARKER, system_clipboard_text};
+@@ -95,6 +96,8 @@ impl SlideApp {
+             capture: capture::Capture::default(),
+             styled: false,
+             restyle: true,
++            suite: craft_theme_store::SuiteClient::memory(),
++            themes: [None, None],
+             fonts_ready: false,
+             last_time: 0.0,
+             last_recovery: 0.0,
+diff --git a/crates/ui-egui/src/app/commands.rs b/crates/ui-egui/src/app/commands.rs
+index e5c43af..e22aeaa 100644
+--- a/crates/ui-egui/src/app/commands.rs
++++ b/crates/ui-egui/src/app/commands.rs
+@@ -156,6 +156,7 @@ impl SlideApp {
+             "view.collapseRibbon" => self.ui.ribbon_collapsed = !self.ui.ribbon_collapsed,
+             "view.dark" => {
+                 let on = self.flag(p, self.ui.brightness == theme::Brightness::Dark);
++                self.ui.follow_system = false;
+                 self.ui.brightness = if on { theme::Brightness::Dark } else { theme::Brightness::Light };
+                 self.restyle = true;
+             }
+diff --git a/crates/ui-egui/src/app/frame.rs b/crates/ui-egui/src/app/frame.rs
+index 0da3896..10eb7d5 100644
+--- a/crates/ui-egui/src/app/frame.rs
++++ b/crates/ui-egui/src/app/frame.rs
+@@ -18,7 +18,7 @@ impl SlideApp {
+             return false;
+         }
+         if self.restyle {
+-            theme::apply(ctx, &theme::Tokens::for_brightness(self.ui.brightness));
++            theme::apply(ctx, &self.tokens());
+             self.restyle = false;
+         }
+         self.fonts_ready = true;
+diff --git a/crates/ui-egui/src/app/suite.rs b/crates/ui-egui/src/app/suite.rs
+new file mode 100644
+index 0000000..8ff9a98
+--- /dev/null
++++ b/crates/ui-egui/src/app/suite.rs
+@@ -0,0 +1,77 @@
++//! The colours of the interface from the folder of themes the Craft apps share (`~/.config/ArtCraft/themes`).
++
++use super::{SlideApp, json};
++use crate::theme::{Brightness, Tokens};
++use craft_theme::{Appearance, Contrast, Mode, Size, TextSize, ThemeDef, ThemeId};
++use craft_theme_store::SelectionChange;
++use std::sync::Arc;
++
++/// The theme of Vitro Themes, shown when it is in the folder and nothing was chosen.
++const VITRO: &str = "vitro";
++
++impl SlideApp {
++    /// Opens the folder and follows it.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn open_suite(&mut self, ctx: &egui::Context) {
++        use craft_theme_store::{StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
++        let ctx = ctx.clone();
++        let vitro = ThemeId::parse(VITRO).ok().map(craft_theme::ThemePair::same);
++        let options = StoreOptions::new(concat!("deckcraft ", env!("CARGO_PKG_VERSION"))).app_theme(vitro);
++        self.suite = SuiteClient::new(SuiteWatch::open(&SuiteDir::resolve(false), options, move || ctx.request_repaint()));
++    }
++
++    /// Takes the desktop's light or dark, and the themes again when the folder or the choice changed.
++    pub(crate) fn sync_suite(&mut self, ctx: &egui::Context) {
++        if self.suite.sync() {
++            let shown = self.suite.shown();
++            let theme = |id: Option<ThemeId>| {
++                let chosen = id.and_then(|id| self.suite.theme(&id));
++                let theme = chosen.or_else(|| self.suite.theme(&ThemeId::parse(VITRO).ok()?));
++                // The suite's default theme stands for DeckCraft's own colours.
++                theme.filter(|theme| theme.id != ThemeId::suite_default()).map(Arc::new)
++            };
++            self.themes = [shown.theme_light, shown.theme_dark].map(theme);
++            self.restyle = true;
++        }
++        if self.ui.follow_system
++            && let Some(mode) = craft_ui::runtime::env::system_appearance(ctx).appearance.mode
++        {
++            let system = if mode == Mode::Dark { Brightness::Dark } else { Brightness::Light };
++            self.restyle |= std::mem::replace(&mut self.ui.brightness, system) != system;
++        }
++    }
++
++    /// The suite's theme of the brightness shown.
++    pub(crate) fn theme(&self) -> Option<&Arc<ThemeDef>> {
++        self.themes[usize::from(self.ui.brightness == Brightness::Dark)].as_ref()
++    }
++
++    pub(super) fn tokens(&self) -> Tokens {
++        let b = self.ui.brightness;
++        let mode = if b == Brightness::Dark { Mode::Dark } else { Mode::Light };
++        let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: TextSize::Small, reduced_motion: false };
++        self.theme().map_or_else(|| Tokens::for_brightness(b), |theme| Tokens::themed(b, &craft_theme::resolve(theme, appearance, None).tokens.color))
++    }
++
++    /// Light or dark, and DeckCraft's own colours or a theme in the folder: that one for the Craft apps that follow it.
++    pub(crate) fn theme_menu(&mut self, ui: &mut egui::Ui) {
++        let dark = (!self.ui.follow_system).then_some(self.ui.brightness == Brightness::Dark);
++        for (on, label) in [(None, "System"), (Some(false), "Light"), (Some(true), "Dark")] {
++            if ui.radio(dark == on, label).clicked() {
++                match on {
++                    Some(on) => drop(self.run("view.dark", json!({ "on": on }))),
++                    None => self.ui.follow_system = true,
++                }
++            }
++        }
++        ui.separator();
++        let own = ThemeId::suite_default();
++        let shown = self.theme().map_or(own.clone(), |theme| theme.id.clone());
++        let library = self.suite.snapshot().index.iter().map(|entry| entry.theme.clone());
++        for theme in self.suite.theme(&own).into_iter().chain(library).collect::<Vec<_>>() {
++            if ui.radio(theme.id == shown, if theme.id == own { "DeckCraft" } else { &theme.name }).clicked() {
++                self.suite.change(SelectionChange::pick_theme(&theme));
++            }
++        }
++    }
++}
+diff --git a/crates/ui-egui/src/backstage.rs b/crates/ui-egui/src/backstage.rs
+index 8146697..c917a3e 100644
+--- a/crates/ui-egui/src/backstage.rs
++++ b/crates/ui-egui/src/backstage.rs
+@@ -405,7 +405,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
+                 // otherwise vanish: the status bar only draws once the backstage is closed (#172).
+                 // A real label, not painted text, so screen readers see it too.
+                 if let Some(msg) = app.fresh_status() {
+-                    ui.label(RichText::new(&msg).font(theme::font(12.0)).color(t.accent));
++                    ui.label(RichText::new(&msg).font(theme::font(12.0)).color(t.link));
+                     ui.add_space(8.0);
+                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                 }
+@@ -451,7 +451,7 @@ fn nav_item(ui: &mut Ui, nav: Nav, bs: &Backstage, index: usize, t: &Tokens) ->
+         let ink = if bs.focus == Some(index) { t.text } else { t.border };
+         p.rect_stroke(row, CornerRadius::same(2), Stroke::new(1.0, ink), StrokeKind::Inside);
+     }
+-    let ink = if selected { t.accent } else { t.text };
++    let ink = if selected { t.link } else { t.text };
+     icons::paint(p, Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(16.0, 16.0)), nav.icon(), ink, false);
+     p.text(pos2(rect.left() + 44.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(13.0), ink);
+     resp
+@@ -479,7 +479,7 @@ fn dim(ui: &mut Ui, text: &str) {
+ /// A link with an arrow (More themes →): true when clicked.
+ fn arrow_link(ui: &mut Ui, text: &str) -> bool {
+     let t = Tokens::get(ui.ctx());
+-    ui.add(egui::Label::new(RichText::new(format!("{text}  →")).font(theme::font(12.5)).color(t.accent)).sense(Sense::click()))
++    ui.add(egui::Label::new(RichText::new(format!("{text}  →")).font(theme::font(12.5)).color(t.link)).sense(Sense::click()))
+         .on_hover_cursor(egui::CursorIcon::PointingHand)
+         .clicked()
+ }
+diff --git a/crates/ui-egui/src/backstage/info.rs b/crates/ui-egui/src/backstage/info.rs
+index 5a9ed4a..5720550 100644
+--- a/crates/ui-egui/src/backstage/info.rs
++++ b/crates/ui-egui/src/backstage/info.rs
+@@ -36,7 +36,7 @@ pub(super) fn info(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
+     let path = v.get("path").and_then(Value::as_str).map(str::to_string);
+     let title = v.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+     let dirty = v.get("dirty").and_then(Value::as_bool).unwrap_or(false);
+-    ui.label(RichText::new(&title).font(theme::font(24.0)).color(t.accent));
++    ui.label(RichText::new(&title).font(theme::font(24.0)).color(t.link));
+     match &path {
+         Some(p) => dim(ui, p),
+         None => dim(ui, "Not saved yet"),
+@@ -238,11 +238,7 @@ pub(super) fn about(app: &mut SlideApp, ui: &mut Ui) {
+                 .width(260.0)
+                 .selected_text(if dark { "Dark" } else { "Light" })
+                 .show_ui(ui, |ui| {
+-                    for (on, label) in [(false, "Light"), (true, "Dark")] {
+-                        if ui.selectable_label(dark == on, label).clicked() {
+-                            let _ = app.run("view.dark", json!({"on": on}));
+-                        }
+-                    }
++                    app.theme_menu(ui);
+                 })
+                 .response
+                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Appearance"));
+diff --git a/crates/ui-egui/src/canvas/overlays.rs b/crates/ui-egui/src/canvas/overlays.rs
+index ff59a8e..6317b7c 100644
+--- a/crates/ui-egui/src/canvas/overlays.rs
++++ b/crates/ui-egui/src/canvas/overlays.rs
+@@ -169,8 +169,8 @@ pub(super) fn overlays(app: &mut SlideApp, ui: &Ui, painter: &egui::Painter, xf:
+         painter.rect(
+             r,
+             CornerRadius::ZERO,
+-            Color32::from_rgba_unmultiplied(80, 130, 230, 30),
+-            Stroke::new(1.0, Color32::from_rgb(80, 130, 230)),
++            Color32::from_rgba_unmultiplied(t.marquee.r(), t.marquee.g(), t.marquee.b(), 30),
++            Stroke::new(1.0, t.marquee),
+             egui::StrokeKind::Inside,
+         );
+     }
+diff --git a/crates/ui-egui/src/dialogs/about.rs b/crates/ui-egui/src/dialogs/about.rs
+index 9c94db3..3922886 100644
+--- a/crates/ui-egui/src/dialogs/about.rs
++++ b/crates/ui-egui/src/dialogs/about.rs
+@@ -25,6 +25,7 @@ pub fn about(_app: &mut SlideApp, ui: &mut Ui) {
+         ui.add_space(6.0);
+         ui.label("Presentations and slide shows, rebuilt from scratch in pure Rust.");
+         ui.label("An open-source, clean-room project. Not affiliated with Microsoft.");
++        ui.label("Modified build: DeckCraft by the ArtCraft team, with the themes of Vitro Themes, who are not part of that team.");
+         ui.add_space(6.0);
+         ui.hyperlink_to("Join our community on Discord", deckcraft_engine::links::DISCORD);
+         ui.hyperlink_to("getartcraft.com/apps/deckcraft", deckcraft_engine::links::APP_PAGE);
+diff --git a/crates/ui-egui/src/dialogs/columns.rs b/crates/ui-egui/src/dialogs/columns.rs
+index f436fce..3330144 100644
+--- a/crates/ui-egui/src/dialogs/columns.rs
++++ b/crates/ui-egui/src/dialogs/columns.rs
+@@ -1,4 +1,4 @@
+-use super::{Color32, Dialog, SlideApp, Ui, Value, buttons, field, field_of, json, num_text};
++use super::{Dialog, SlideApp, Ui, Value, buttons, field, field_of, json, num_text, theme};
+ 
+ /// The Columns dialog's changed fields as `format.columns` params: Number and Spacing (inches,
+ /// sent in points). A field left as the dialog showed it is left out, so each selected text box
+@@ -36,7 +36,7 @@ pub(super) fn columns_dialog(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) ->
+     field(ui, d, "Spacing (in):", "spacing", &spacing);
+     if let Some(err) = d.fields.get("error").cloned().filter(|s| !s.is_empty()) {
+         ui.add_space(4.0);
+-        ui.label(egui::RichText::new(err).color(Color32::from_rgb(0xB0, 0x30, 0x30)));
++        ui.label(egui::RichText::new(err).color(theme::Tokens::get(ui.ctx()).error));
+     }
+     let (ok, cancel) = buttons(ui, "OK");
+     if ok {
+diff --git a/crates/ui-egui/src/dialogs/grid_options.rs b/crates/ui-egui/src/dialogs/grid_options.rs
+index 0e7f9c9..4b39de9 100644
+--- a/crates/ui-egui/src/dialogs/grid_options.rs
++++ b/crates/ui-egui/src/dialogs/grid_options.rs
+@@ -1,4 +1,4 @@
+-use super::{Color32, Dialog, SlideApp, Ui, buttons, check, field, json, num, theme};
++use super::{Dialog, SlideApp, Ui, buttons, check, field, json, num, theme};
+ 
+ fn format_spacing(v: f64) -> String {
+     if !v.is_finite() {
+@@ -21,7 +21,7 @@ pub(super) fn grid_options(app: &mut SlideApp, ui: &mut Ui, d: &mut Dialog) -> b
+     let guides = check(ui, d, "Display drawing guides on screen", "guides", app.ui.guides);
+     if let Some(err) = d.fields.get("error").cloned().filter(|s| !s.is_empty()) {
+         ui.add_space(4.0);
+-        ui.label(egui::RichText::new(err).color(Color32::from_rgb(0xB0, 0x30, 0x30)));
++        ui.label(egui::RichText::new(err).color(theme::Tokens::get(ui.ctx()).error));
+     }
+     let (ok, cancel) = buttons(ui, "OK");
+     if ok {
+diff --git a/crates/ui-egui/src/dialogs/preferences.rs b/crates/ui-egui/src/dialogs/preferences.rs
+index b0b98fe..0c11441 100644
+--- a/crates/ui-egui/src/dialogs/preferences.rs
++++ b/crates/ui-egui/src/dialogs/preferences.rs
+@@ -4,6 +4,7 @@ use super::{Dialog, SlideApp, Value, json, theme};
+ pub(super) fn preferences_snapshot(app: &SlideApp) -> Value {
+     json!({
+         "dark": app.ui.brightness == theme::Brightness::Dark,
++        "followSystem": app.ui.follow_system,
+         "uiScale": app.ui.ui_scale,
+         "prefs": serde_json::to_value(&app.session.prefs).unwrap_or(Value::Null),
+     })
+@@ -17,6 +18,9 @@ pub(super) fn restore_preferences(app: &mut SlideApp, d: &Dialog) {
+     {
+         let _ = app.run("view.dark", json!({ "on": dark }));
+     }
++    if let Some(follow) = before.get("followSystem").and_then(Value::as_bool) {
++        app.ui.follow_system = follow;
++    }
+     if let Some(scale) = before.get("uiScale").and_then(Value::as_f64) {
+         app.ui.ui_scale = scale as f32;
+     }
+diff --git a/crates/ui-egui/src/framework.rs b/crates/ui-egui/src/framework.rs
+index 6099d4a..88f35eb 100644
+--- a/crates/ui-egui/src/framework.rs
++++ b/crates/ui-egui/src/framework.rs
+@@ -15,7 +15,7 @@ use craft_host::target::ShellInfo;
+ use craft_host::{AppInfo, Host};
+ use craft_keymap::{Chord, Key, Mods};
+ use craft_ui::fonts::{I18nScripts, SystemFonts, UiFonts};
+-use craft_ui::runtime::env::{RootEnv, Scale};
++use craft_ui::runtime::env::{RootEnv, Scale, SystemReader};
+ use craft_ui::runtime::focus::{self, EditSet, FocusTarget, KeepKeys, KeyUse};
+ use craft_ui::runtime::frame::{FrameInput, FrameOutput};
+ use craft_ui::runtime::keys::{Intent, with_window_intents};
+@@ -38,8 +38,8 @@ fn ui_fonts() -> UiFonts<'static> {
+     UiFonts::new(&SCRIPTS).system_fonts(SystemFonts::Off)
+ }
+ 
+-fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSystem>) -> Result<(), String> {
+-    let spec = craft_ui::InstallSpec::new(shell, windows).app_id(crate::os_window::app_id());
++fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSystem>, system: SystemReader) -> Result<(), String> {
++    let spec = craft_ui::InstallSpec::new(shell, windows).system(system).app_id(crate::os_window::app_id());
+     embed::install(ctx, spec, &ui_fonts()).map(drop).map_err(|error| format!("the UI runtime could not be installed: {error}"))
+ }
+ 
+@@ -50,12 +50,14 @@ fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSy
+ pub fn install(ctx: &egui::Context, forced_x11: bool) -> Result<(), String> {
+     use craft_host::target::Backend;
+     let backend = if forced_x11 { Backend::X11 } else { Backend::from_env() };
+-    install_with(ctx, ShellInfo::default().backend(backend), Arc::new(craft_window::system::SystemWindows))
++    let wake = ctx.clone();
++    let system = SystemReader::start(move || wake.request_repaint());
++    install_with(ctx, ShellInfo::default().backend(backend), Arc::new(craft_window::system::SystemWindows), system)
+ }
+ 
+ /// Installs the runtime on a context with no native window of its own: the browser build's canvas and test windows.
+ pub fn install_headless(ctx: &egui::Context) {
+-    if let Err(error) = install_with(ctx, ShellInfo::default(), Arc::new(craft_window::system::NoWindows)) {
++    if let Err(error) = install_with(ctx, ShellInfo::default(), Arc::new(craft_window::system::NoWindows), SystemReader::unwatched()) {
+         log::warn!("{error}");
+     }
+ }
+@@ -73,6 +75,7 @@ impl SlideApp {
+     /// The framework's part of `App::raw_input_hook`, once per frame before the first pass: takes what the runtime
+     /// gathered since the last frame and gives the coming passes the root values (theme mode, interface scale).
+     pub fn before_input(&mut self, ctx: &egui::Context) {
++        self.sync_suite(ctx);
+         embed::before_input(ctx, |output| self.frame_input(output));
+     }
+ 
+@@ -83,6 +86,10 @@ impl SlideApp {
+         let mode = if self.ui.brightness == crate::theme::Brightness::Dark { craft_theme::Mode::Dark } else { craft_theme::Mode::Light };
+         // The slide show and the canvas read Ctrl/Cmd+wheel themselves, so a smooth Ctrl+wheel stays a wheel event.
+         let root = RootEnv::new().mode(mode).scale(Scale::new(self.ui.ui_scale.clamp(0.5, 3.0))).ctrl_wheel_pinch(false);
++        let root = match self.theme() {
++            Some(theme) => root.library_theme(Arc::clone(theme)),
++            None => root,
++        };
+         FrameInput::new(root).host(Arc::clone(&self.framework_host))
+     }
+ 
+diff --git a/crates/ui-egui/src/icons.rs b/crates/ui-egui/src/icons.rs
+index c3aa288..3923dac 100644
+--- a/crates/ui-egui/src/icons.rs
++++ b/crates/ui-egui/src/icons.rs
+@@ -349,7 +349,7 @@ pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, ink: egui::C
+         return;
+     }
+     let origin = rect.center() - vec2(size * 0.5, size * 0.5);
+-    let pen = Pen { p: painter, o: origin, k: size / 24.0, sw: stroke_width(size), ink, dis: disabled };
++    let pen = Pen { p: painter, o: origin, k: size / 24.0, sw: stroke_width(size), ink, dis: disabled, tokens: crate::theme::Tokens::get(painter.ctx()) };
+     draw(&pen, icon);
+ }
+ 
+diff --git a/crates/ui-egui/src/icons/geometry.rs b/crates/ui-egui/src/icons/geometry.rs
+index 8c020a9..bdeaa4c 100644
+--- a/crates/ui-egui/src/icons/geometry.rs
++++ b/crates/ui-egui/src/icons/geometry.rs
+@@ -71,6 +71,7 @@ pub(super) struct Pen<'a> {
+     pub(super) sw: f32,
+     pub(super) ink: Color32,
+     pub(super) dis: bool,
++    pub(super) tokens: crate::theme::Tokens,
+ }
+ 
+ pub(super) fn rad(deg: f32) -> f32 {
+@@ -233,7 +234,8 @@ impl Pen<'_> {
+                 if self.dis {
+                     self.ink.gamma_multiply(a * dim)
+                 } else {
+-                    col.gamma_multiply(a)
++                    let t = &self.tokens;
++                    [(BLUE, t.icon_blue), (GREEN, t.icon_green), (RED, t.icon_red)].iter().find(|(own, _)| *own == col).map_or(col, |(_, c)| *c).gamma_multiply(a)
+                 }
+             }
+             C::White => {
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index f866144..6f31b5a 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -315,6 +315,10 @@ pub struct SlideApp {
+     capture: capture::Capture,
+     styled: bool,
+     restyle: bool,
++    /// The suite's folder of themes: in memory until the desktop app opens it ([`Self::open_suite`]).
++    suite: craft_theme_store::SuiteClient,
++    /// The suite's themes of light and of dark mode; `None` shows DeckCraft's own colours.
++    themes: [Option<std::sync::Arc<craft_theme::ThemeDef>>; 2],
+     fonts_ready: bool,
+     last_time: f64,
+     /// When AutoRecover data was last written (monotonic seconds, not wall time).
+diff --git a/crates/ui-egui/src/panels/comments.rs b/crates/ui-egui/src/panels/comments.rs
+index 5acb714..20980e2 100644
+--- a/crates/ui-egui/src/panels/comments.rs
++++ b/crates/ui-egui/src/panels/comments.rs
+@@ -109,7 +109,7 @@ fn comment_card(app: &mut SlideApp, ui: &mut Ui, slide: usize, index: usize, c:
+             let head = ui.horizontal(|ui| {
+                 let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                 ui.painter().circle_filled(r.center(), 12.0, t.accent);
+-                ui.painter().text(r.center(), Align2::CENTER_CENTER, &c.initials, theme::bold(11.0), Color32::WHITE);
++                ui.painter().text(r.center(), Align2::CENTER_CENTER, &c.initials, theme::bold(11.0), t.accent_text);
+                 ui.vertical(|ui| {
+                     let name = ui.add(egui::Label::new(egui::RichText::new(&c.author).font(theme::bold(12.5))).sense(Sense::click()));
+                     if name.clicked() {
+diff --git a/crates/ui-egui/src/ribbon/view.rs b/crates/ui-egui/src/ribbon/view.rs
+index c67f1c8..848ffa4 100644
+--- a/crates/ui-egui/src/ribbon/view.rs
++++ b/crates/ui-egui/src/ribbon/view.rs
+@@ -93,6 +93,8 @@ pub(super) fn view(app: &mut SlideApp, ui: &mut Ui) {
+         if big_button_ex(ui, Icon::Palette, "Dark\nMode", true, false, dark).0.clicked() {
+             let _ = app.run("view.dark", json!({}));
+         }
++        let colors = big_button(ui, Icon::QuickStyles, "Interface\nTheme", true);
++        egui::Popup::menu(&colors).show(|ui| app.theme_menu(ui));
+     });
+ }
+ 
+diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
+index e7b1c05..2568828 100644
+--- a/crates/ui-egui/src/state.rs
++++ b/crates/ui-egui/src/state.rs
+@@ -51,6 +51,8 @@ pub enum ViewMode {
+ #[serde(default, rename_all = "camelCase")]
+ pub struct UiState {
+     pub brightness: theme::Brightness,
++    /// `brightness` follows the desktop's, until one is chosen. Its own field, which other builds leave out.
++    pub follow_system: bool,
+     pub tab: String,
+     pub ribbon_collapsed: bool,
+     pub view: ViewMode,
+@@ -100,6 +102,7 @@ impl Default for UiState {
+     fn default() -> Self {
+         UiState {
+             brightness: theme::Brightness::Light,
++            follow_system: true,
+             tab: "Home".into(),
+             ribbon_collapsed: false,
+             view: ViewMode::Normal,
+diff --git a/crates/ui-egui/src/status.rs b/crates/ui-egui/src/status.rs
+index 2b25e65..0973002 100644
+--- a/crates/ui-egui/src/status.rs
++++ b/crates/ui-egui/src/status.rs
+@@ -45,7 +45,7 @@ pub fn status_bar(app: &mut SlideApp, ui: &mut Ui) {
+         if let Some(msg) = app.fresh_status() {
+             let mx = (rect.min.x + 290.0).max(lr.max.x + 16.0);
+             let clip = Rect::from_min_max(pos2(mx, rect.min.y), pos2(right_x.max(mx), rect.max.y));
+-            let mr = p.with_clip_rect(clip).text(pos2(mx, rect.center().y), Align2::LEFT_CENTER, &msg, theme::font(12.0), t.accent);
++            let mr = p.with_clip_rect(clip).text(pos2(mx, rect.center().y), Align2::LEFT_CENTER, &msg, theme::font(12.0), t.link);
+             shown_text(ui, mr.intersect(clip), "status_message", &msg);
+             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+         }
+diff --git a/crates/ui-egui/src/theme.rs b/crates/ui-egui/src/theme.rs
+index 25f10b1..058dc77 100644
+--- a/crates/ui-egui/src/theme.rs
++++ b/crates/ui-egui/src/theme.rs
+@@ -50,6 +50,16 @@ pub struct Tokens {
+     pub control_hover: Color32,
+     pub control_pressed: Color32,
+     pub shadow: Color32,
++    /// The accent as text.
++    pub link: Color32,
++    pub error: Color32,
++    /// The chosen row of a list and selected text, and the edge of the focused field.
++    pub picked: Color32,
++    pub picked_edge: Color32,
++    pub marquee: Color32,
++    pub icon_blue: Color32,
++    pub icon_green: Color32,
++    pub icon_red: Color32,
+ }
+ 
+ impl Tokens {
+@@ -83,6 +93,14 @@ impl Tokens {
+             control_hover: Color32::from_rgb(0xC8, 0xC8, 0xC8),
+             control_pressed: Color32::from_rgb(0xBC, 0xBC, 0xBC),
+             shadow: Color32::from_black_alpha(28),
++            link: Color32::from_rgb(0xD9, 0x5A, 0x1A),
++            error: Color32::from_rgb(0xB0, 0x30, 0x30),
++            picked: Color32::from_rgb(0xD9, 0x5A, 0x1A).gamma_multiply(0.85),
++            picked_edge: Color32::WHITE,
++            marquee: Color32::from_rgb(80, 130, 230),
++            icon_blue: crate::icons::BLUE,
++            icon_green: crate::icons::GREEN,
++            icon_red: crate::icons::RED,
+         }
+     }
+     pub fn dark() -> Self {
+@@ -115,6 +133,14 @@ impl Tokens {
+             control_hover: Color32::from_rgb(0x40, 0x40, 0x40),
+             control_pressed: Color32::from_rgb(0x4C, 0x4C, 0x4C),
+             shadow: Color32::from_black_alpha(90),
++            link: Color32::from_rgb(0xF2, 0x6B, 0x1D),
++            error: Color32::from_rgb(0xB0, 0x30, 0x30),
++            picked: Color32::from_rgb(0xF2, 0x6B, 0x1D).gamma_multiply(0.85),
++            picked_edge: Color32::WHITE,
++            marquee: Color32::from_rgb(80, 130, 230),
++            icon_blue: crate::icons::BLUE,
++            icon_green: crate::icons::GREEN,
++            icon_red: crate::icons::RED,
+         }
+     }
+     pub fn for_brightness(b: Brightness) -> Self {
+@@ -123,13 +149,55 @@ impl Tokens {
+             Brightness::Dark => Self::dark(),
+         }
+     }
++    /// The colours of a theme of the suite. What lies on the slide (handles, caret) stays as it is.
++    pub fn themed(b: Brightness, c: &craft_theme::ColorTokens) -> Self {
++        let of = |c: craft_theme::Rgba| Color32::from(craft_theme::color::Srgba::from(c));
++        let card = of(c.surface.raised);
++        let text = of(c.text.normal);
++        // Controls and what the pointer touches lie on the card and on the window, so they are the card moved toward its text.
++        let toward_text = |part| card.lerp_to_gamma(text, part);
++        Tokens {
++            chrome: of(c.surface.chrome),
++            card,
++            card_border: of(c.line.border),
++            text_field: of(c.surface.canvas),
++            canvas: of(c.surface.canvas),
++            text,
++            text_dim: of(c.text.muted),
++            text_faint: of(c.text.faint),
++            border: of(c.line.border),
++            separator: of(c.line.divider),
++            hover: toward_text(0.07),
++            pressed: toward_text(0.12),
++            selected: of(c.state.selected),
++            accent: of(c.accent.solid),
++            accent_text: of(c.text.on_accent),
++            contextual: of(c.accent.text),
++            guide: of(c.accent.solid),
++            text_selection: of(c.state.text_selection),
++            field_bg: of(c.surface.sunken),
++            control: toward_text(0.18),
++            control_hover: toward_text(0.25),
++            control_pressed: toward_text(0.32),
++            link: of(c.accent.text),
++            error: of(c.status.bad.fg),
++            picked: of(c.state.selected),
++            picked_edge: of(c.line.focus),
++            marquee: of(c.accent.solid),
++            icon_blue: of(c.accent.solid),
++            icon_green: of(c.status.good.fg),
++            icon_red: of(c.status.bad.fg),
++            ..Self::for_brightness(b)
++        }
++    }
+     pub fn get(ctx: &egui::Context) -> Self {
+-        if ctx.global_style().visuals.dark_mode { Self::dark() } else { Self::light() }
++        ctx.data(|d| d.get_temp(egui::Id::NULL)).unwrap_or_else(|| if ctx.global_style().visuals.dark_mode { Self::dark() } else { Self::light() })
+     }
+ }
+ 
+ /// Apply tokens to egui's style.
+ pub fn apply(ctx: &egui::Context, t: &Tokens) {
++    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, *t));
+     let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
+     v.panel_fill = t.chrome;
+     v.window_fill = t.card;
+@@ -139,9 +207,9 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
+     v.window_stroke = Stroke::new(1.0, t.card_border);
+     v.window_corner_radius = CornerRadius::same(10);
+     v.menu_corner_radius = CornerRadius::same(8);
+-    v.selection.bg_fill = t.accent.gamma_multiply(0.85);
+-    v.selection.stroke = Stroke::new(1.0, t.accent_text);
+-    v.hyperlink_color = t.accent;
++    v.selection.bg_fill = t.picked;
++    v.selection.stroke = Stroke::new(1.0, t.picked_edge);
++    v.hyperlink_color = t.link;
+     v.override_text_color = Some(t.text);
+     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+         w.corner_radius = CornerRadius::same(5);
