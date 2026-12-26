@@ -1,0 +1,197 @@
+diff --git a/apps/wordcraft/src/main.rs b/apps/wordcraft/src/main.rs
+index 0c5041f..c70fc96 100644
+--- a/apps/wordcraft/src/main.rs
++++ b/apps/wordcraft/src/main.rs
+@@ -995,7 +995,8 @@ fn main() -> eframe::Result {
+             // The Launcher installs Nightly; Help › Check for Updates says so instead.
+             app.use_launcher_updates();
+         } else {
+-            app.set_startup_update_check(true);
++            // No check for updates at start in this modified build; Help › Check for Updates still asks.
++            app.open_suite(&ctx);
+             // After the preferences, so the reason it gives is in the interface language.
+             if updates_unsafe {
+                 app.disable_self_update();
+diff --git a/crates/ui-egui/Cargo.toml b/crates/ui-egui/Cargo.toml
+index 3a71b1d..72911ae 100644
+--- a/crates/ui-egui/Cargo.toml
++++ b/crates/ui-egui/Cargo.toml
+@@ -14,7 +14,7 @@ workspace = true
+ craft = { workspace = true, features = [
+     "ui", "automation", "automation-agents", "codepage", "keymap", "platform", "quit", "settings",
+     "color", "color-ui", "control", "draw", "font-manager", "gpu", "menu", "pages", "print", "review", "table", "text",
+-    "text-find", "web-api", "web-host", "window",
++    "text-find", "theme-store", "web-api", "web-host", "window",
+ ] }
+ craft-html = { workspace = true }
+ # Open With… checks that an embedded Office file is the kind its name says (`open_with.rs`).
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index 6295a55..61c2595 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -25,6 +25,7 @@ mod frame;
+ mod input;
+ mod pictures;
+ mod prefs;
++mod suite;
+ 
+ #[cfg(test)]
+ pub(crate) use commands::works_without_document;
+@@ -136,6 +137,8 @@ impl WordApp {
+             software_drawing: false,
+             auto_scale_limit: f32::INFINITY,
+             legacy_interface_size: None,
++            suite: craft::theme_store::SuiteClient::memory(),
++            themes: [None, None],
+             applied_editing: None,
+             frame_ms: 0.0,
+             quit_requested: false,
+@@ -243,7 +246,7 @@ impl WordApp {
+         env.sizes = std::sync::Arc::clone(&APP_SIZES);
+         // Windows can show its own I-beam white over a light field (#7757, #8983); other platforms ignore this.
+         env.values.set(WindowsTextCursor::Painted);
+-        env
++        self.with_suite_theme(env)
+     }
+ 
+     /// The window is drawn by the processor (`on`), as the desktop app finds once it knows the
+@@ -302,6 +305,7 @@ impl WordApp {
+             );
+         }
+         self.fonts_frames = self.fonts_frames.saturating_add(1).min(2);
++        self.sync_suite();
+         let lang = i18n::Lang::from_pref(&self.ui.language);
+         i18n::apply_language(lang);
+         if self.host.lang() != lang.craft_lang() {
+diff --git a/crates/ui-egui/src/app/suite.rs b/crates/ui-egui/src/app/suite.rs
+new file mode 100644
+index 0000000..44224fb
+--- /dev/null
++++ b/crates/ui-egui/src/app/suite.rs
+@@ -0,0 +1,58 @@
++//! The colours of the interface from the folder of themes the Craft apps share (`~/.config/ArtCraft/themes`).
++
++use super::{RootEnv, WordApp};
++use craft::theme::{Mode, ThemeDef, ThemeId};
++use craft::theme_store::SelectionChange;
++use std::sync::Arc;
++
++/// The theme of Vitro Themes, shown when it is in the folder and nothing was chosen.
++const VITRO: &str = "vitro";
++
++impl WordApp {
++    /// Opens the folder and follows it.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn open_suite(&mut self, ctx: &egui::Context) {
++        use craft::theme_store::{StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
++        let ctx = ctx.clone();
++        let vitro = ThemeId::parse(VITRO).ok().map(craft::theme::ThemePair::same);
++        let options = StoreOptions::new(concat!("wordcraft ", env!("CARGO_PKG_VERSION"))).app_theme(vitro);
++        self.suite = SuiteClient::new(SuiteWatch::open(&SuiteDir::resolve(false), options, move || ctx.request_repaint()));
++    }
++
++    /// Takes the themes again when the folder or the choice changed: one atomic load otherwise.
++    pub(super) fn sync_suite(&mut self) {
++        if self.suite.sync() {
++            let shown = self.suite.shown();
++            let theme = |id: Option<ThemeId>| {
++                let chosen = id.and_then(|id| self.suite.theme(&id));
++                chosen.or_else(|| self.suite.theme(&ThemeId::parse(VITRO).ok()?)).map(Arc::new)
++            };
++            self.themes = [shown.theme_light, shown.theme_dark].map(theme);
++        }
++    }
++
++    /// `env` with the theme of the mode it resolves to.
++    pub(super) fn with_suite_theme(&self, env: RootEnv) -> RootEnv {
++        let mode = match &self.ctx {
++            Some(ctx) => env.resolved(ctx).mode,
++            None => env.resolved_for(Default::default()).mode,
++        };
++        match &self.themes[usize::from(mode == Mode::Dark)] {
++            Some(theme) => env.library_theme(Arc::clone(theme)),
++            None => env,
++        }
++    }
++
++    /// WordCraft's own colours and the themes in the folder, each with whether it is the one shown.
++    pub(crate) fn suite_choices(&self) -> Vec<(ThemeDef, bool)> {
++        let own = ThemeId::suite_default();
++        let shown = self.themes[usize::from(self.ui_is_dark())].as_ref().map_or(own.clone(), |theme| theme.id.clone());
++        let library = self.suite.snapshot().index.iter().map(|entry| entry.theme.clone());
++        self.suite.theme(&own).into_iter().chain(library).map(|theme| (theme.clone(), theme.id == shown)).collect()
++    }
++
++    /// Chooses `theme` for the Craft apps that follow the folder, in light and dark.
++    pub(crate) fn choose_theme(&mut self, theme: &ThemeDef) {
++        self.suite.change(SelectionChange::pick_theme(theme));
++    }
++}
+diff --git a/crates/ui-egui/src/credits.rs b/crates/ui-egui/src/credits.rs
+index a104ca9..12ab3c5 100644
+--- a/crates/ui-egui/src/credits.rs
++++ b/crates/ui-egui/src/credits.rs
+@@ -91,8 +91,7 @@ fn about_text(identity: crate::os_window::LaunchIdentity, commit: Option<&str>)
+             let version = crate::i18n::fmt(tl!("{version} ({build})"), &[("version", env!("CARGO_PKG_VERSION")), ("build", build)]);
+             (
+                 tl!("WordCraft").to_string(),
+-                tl!("A free, open-source word processor written from scratch in Rust.\nPart of the Crafting Apps from the ArtCraft team.")
+-                    .to_string(),
++                "A free, open-source word processor written from scratch in Rust.\nModified build: WordCraft by the ArtCraft team, with the themes of Vitro Themes, who are not part of that team.".to_string(),
+                 version.to_string(),
+             )
+         }
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 3850691..68c4836 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -530,6 +530,10 @@ pub struct WordApp {
+     /// that knows the display's scale, to become the absolute size it drew at
+     /// ([`theme::migrate_legacy_interface_size`]).
+     legacy_interface_size: Option<f64>,
++    /// The suite's folder of themes: in memory until the desktop app opens it ([`Self::open_suite`]).
++    pub(crate) suite: craft::theme_store::SuiteClient,
++    /// The suite's themes of light and of dark mode; `None` shows WordCraft's own colours.
++    pub(crate) themes: [Option<std::sync::Arc<craft::theme::ThemeDef>>; 2],
+     /// The interface language and the editing language the session last got for it
+     /// ([`i18n::Lang::editing_lang`], or for English the region's English).
+     applied_editing: Option<(i18n::Lang, Option<String>)>,
+diff --git a/crates/ui-egui/src/ribbon/view.rs b/crates/ui-egui/src/ribbon/view.rs
+index 0b8808e..2c49bc7 100644
+--- a/crates/ui-egui/src/ribbon/view.rs
++++ b/crates/ui-egui/src/ribbon/view.rs
+@@ -4,6 +4,7 @@ use craft::menu::ribbon::{RibbonGroup, RibbonRow}; // PLAN: assumed ribbon-w8 ad
+ use craft::ui::buttons::{Arrangement, Button, IconButton, SplitButton, SplitMenu, ToggleButton};
+ use craft::ui::choice::Checkbox;
+ use craft::ui::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _};
++use craft::ui::display::Divider;
+ use craft::ui::layout_components::{Row, Stack};
+ use craft::ui::menu::MenuItem;
+ use craft::ui::pickers::Select;
+@@ -130,6 +131,13 @@ pub(super) fn view(row: &mut RibbonRow<'_>, app: &mut WordApp) {
+                     .radio_mark(app.ui.theme == a)
+                     .show(ui);
+             }
++            Divider::horizontal().show(ui);
++            for (theme, chosen) in app.suite_choices() {
++                let name = if theme.id.is_builtin() { crate::APP.name.to_string() } else { theme.name.clone() };
++                if MenuItem::new(name).id_salt(theme.id.as_str()).radio_mark(chosen).show(ui).ran {
++                    app.choose_theme(&theme);
++                }
++            }
+         });
+     });
+     row.group(RibbonGroup::new("view.window", tl!("Window").to_string(), IconId::new("wordcraft.more").into()), |ui| {
+diff --git a/crates/ui-egui/src/window_ui.rs b/crates/ui-egui/src/window_ui.rs
+index e25d63d..e124f6e 100644
+--- a/crates/ui-egui/src/window_ui.rs
++++ b/crates/ui-egui/src/window_ui.rs
+@@ -191,6 +191,8 @@ impl WordApp {
+             software_drawing: _,
+             auto_scale_limit: _,
+             legacy_interface_size: _,
++            suite: _,
++            themes: _,
+             applied_editing: _,
+             frame_ms: _,
+             quit_requested: _,

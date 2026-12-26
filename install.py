@@ -5,9 +5,9 @@
 install.py [app...]           every app below that is installed, or only the ones named
 install.py --remove [app...]  put back what was there
 
-Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft
+Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft
 
-pdfcraft reads no themes as it comes, so naming it builds a modified one from source, which takes a while.
+pdfcraft and wordcraft read no themes as they come, so naming one builds a modified one from source, which takes a while.
 """
 import hashlib
 import json
@@ -31,7 +31,11 @@ CODES = {"code": "Code", "code-insiders": "Code - Insiders", "codium": "VSCodium
 # The source of each Craft app and what its releases are built with, by commit: a tag can move.
 CRAFT = {"pdfcraft": {"pdfcraft": "1955e5635f37405e001a086eb00f06762d3296a7",  # v0.23.2
                       "craft-i18n": "866aff71dd63d8369eb100b9c432b5af1400c22a",
-                      "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"}}
+                      "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"},
+         "wordcraft": {"wordcraft": "e059dd7ec2d5477a367195d7789ad085a39a8368",  # v0.22.0
+                       "craft-i18n": "02f5956811881daad9ea25c87501671b1e140a97",
+                       "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"}}
+WHERE = {"pdfcraft": "Preferences, Appearance", "wordcraft": "View, Interface Theme"}
 
 undo = json.loads(UNDO.read_text()) if UNDO.exists() else {}
 
@@ -197,7 +201,8 @@ def build(app, source, target):
     subprocess.run([f"{rust}/bin/cargo", "fetch", "--locked"], cwd=source / app, env=env, check=True)
     settings = {"PATH": f"{rust}/bin:/usr/bin:/bin", "HOME": "/tmp", "CARGO_HOME": source / "cargo", "CARGO_TARGET_DIR": source / "target",
                 # five at once needed over 8 GB of memory
-                "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), "PDFCRAFT_BUILD_LABEL": "vitro", "CARGO_PROFILE_RELEASE_STRIP": "symbols",
+                "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), "PDFCRAFT_BUILD_LABEL": "vitro", "WORDCRAFT_BUILD_SHA": "vitro",
+                "CARGO_PROFILE_RELEASE_STRIP": "symbols",
                 "CRAFT_I18N_DIR": source / "craft-i18n", "CRAFT_I18N_REQUIRED": 1,
                 "CRAFT_FONTS_DIR": source / "craft-fonts", "CRAFT_FONTS_REQUIRED": 1}
     box = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr"]
@@ -231,15 +236,18 @@ def craft(app):
                 subprocess.run([*git, "-c", "advice.detachedHead=false", "checkout", "-q", commit], check=True)
             subprocess.run(["git", "-C", source / app, "apply", patch], check=True)
             doc, models = target / "share/doc" / app, target / "share" / app / "models"
-            models.mkdir(parents=True)
-            for model in tomllib.loads((source / app / "ATTRIBUTION.toml").read_text())["fetched"]:
+            credits = source / app / "ATTRIBUTION.toml"
+            for model in tomllib.loads(credits.read_text())["fetched"] if credits.exists() else []:
                 if model["kind"] == "model":
+                    models.mkdir(parents=True, exist_ok=True)
                     download(model["url"], model["sha256"], models / model["file"])
                     download(model["licence_url"], model["licence_sha256"], models / f"{model['file']}.LICENCE.txt")
             build(app, source, target)
-            shutil.copytree(source / app / "licenses", doc / "licenses")
-            shutil.copytree(source / "craft-fonts/fonts", doc / "fonts", ignore=lambda _, names: [n for n in names if n.endswith((".ttf", ".otf"))])
-            for name in ("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "ATTRIBUTION.md", "ATTRIBUTION.toml"):
+            fonts = shutil.ignore_patterns("*.ttf", "*.otf")
+            licenses = source / app / "licenses"
+            shutil.copytree(licenses if licenses.exists() else source / app / "assets/fonts", doc / "licenses", ignore=fonts)
+            shutil.copytree(source / "craft-fonts/fonts", doc / "fonts", ignore=fonts)
+            for name in ("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "ATTRIBUTION.md", *(["ATTRIBUTION.toml"] if credits.exists() else [])):
                 shutil.copy(source / app / name, doc)
             shutil.copy(patch, doc)
             shutil.copy(source / app / f"assets/app-icon/hicolor/scalable/apps/ai.storyteller.{app}.svg", target / "icon.svg")
@@ -262,7 +270,7 @@ def craft(app):
     library.mkdir(parents=True, exist_ok=True)
     for theme in (ROOT / "craft").glob("*.json"):
         shutil.copy(theme, library)
-    return "on, dark or light as the system. The other colors are in Preferences, Appearance"
+    return f"on, dark or light as the system. The other colors are in {WHERE[app]}"
 
 
 def remove(app):
@@ -282,7 +290,8 @@ def remove(app):
             "konsole": [DATA / "konsole" / f.name for f in (ROOT / "konsole").iterdir()],
             "opencode": [CONFIG / "opencode/themes" / f.name for f in (ROOT / "opencode").iterdir()],
             # only what we built: without it, the entry and the command are of another install
-            **{name: [*craft_paths(name), *(CONFIG / "ArtCraft/themes/library" / f.name for f in (ROOT / "craft").glob("*.json"))]
+            **{name: [*craft_paths(name), *([] if any(craft_paths(other)[0].exists() for other in CRAFT if other != name) else
+                                            (CONFIG / "ArtCraft/themes/library" / f.name for f in (ROOT / "craft").glob("*.json")))]
                for name in CRAFT if craft_paths(name)[0].exists()},
             "obsidian": [vault / ".obsidian/themes/Vitro" for vault in vaults()] if app == "obsidian" else []}
     for path in ours.get(app, []):

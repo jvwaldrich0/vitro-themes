@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+CRAFT = {"pdfcraft": "PdfCraft", "wordcraft": "WordCraft"}
 subprocess.run([sys.executable, ROOT / "build.py", "--check"], check=True)
 
 with tempfile.TemporaryDirectory() as temp:
@@ -23,20 +24,24 @@ with tempfile.TemporaryDirectory() as temp:
     # the source of a Craft app and its build: what the installer takes from them, with an invented model
     source = home / "source"
     for name in ("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "ATTRIBUTION.md", "licenses/a.txt", "fonts/a/OFL.txt", "fonts/a/a.ttf",
-                 "assets/app-icon/hicolor/scalable/apps/ai.storyteller.pdfcraft.svg"):
+                 "assets/fonts/OFL-b.txt", "assets/fonts/b.ttf", *(f"assets/app-icon/hicolor/scalable/apps/ai.storyteller.{app}.svg" for app in CRAFT)):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         (source / name).write_text(name)
     model = {"url": (source / "NOTICE").as_uri(), "sha256": hashlib.sha256(b"NOTICE").hexdigest()}
     (source / "ATTRIBUTION.toml").write_text("[[fetched]]\nkind = 'model'\nfile = 'a.onnx'\n" + "".join(
         f"{prefix}{key} = '{value}'\n" for prefix in ("", "licence_") for key, value in model.items()))
     (source / "packaging/linux").mkdir(parents=True)
-    (source / "packaging/linux/ai.storyteller.pdfcraft.desktop").write_text(
-        "[Desktop Entry]\nName=PdfCraft\nExec=pdfcraft %U\nTryExec=pdfcraft\nIcon=a\nMimeType=application/pdf;\n")
-    (programs / "git").write_text(f'#!/bin/sh\n[ "$1" = init ] && cp -r {source} "$3"\necho "$*" >> {home}/git.log\n')
+    for app, name in CRAFT.items():
+        (source / f"packaging/linux/ai.storyteller.{app}.desktop").write_text(
+            f"[Desktop Entry]\nName={name}\nExec={app} %U\nTryExec={app}\nIcon=a\nMimeType=application/pdf;\n")
+    # WordCraft has neither the list of models nor the folder of licenses
+    (programs / "git").write_text(f'#!/bin/sh\n[ "$1" = init ] && cp -r {source} "$3"\n'
+                                  'case "$1 $3" in "init "*/wordcraft) rm -r "$3/licenses" "$3/ATTRIBUTION.toml";; esac\n'
+                                  f'echo "$*" >> {home}/git.log\n')
     (programs / "rustc").write_text(f"#!/bin/sh\necho {home}\n")
     (programs / "cargo").write_text("#!/bin/sh\n")
     (programs / "cc").write_text("#!/bin/sh\n")
-    (programs / "bwrap").write_text('#!/bin/sh\nwhile [ "$1" != CARGO_TARGET_DIR ]; do shift; done\nmkdir -p "$2/release"; echo built > "$2/release/pdfcraft"\n')
+    (programs / "bwrap").write_text('#!/bin/sh\nwhile [ "$1" != CARGO_TARGET_DIR ]; do shift; done\nout=$2/release\nfor app; do :; done\nmkdir -p "$out"; echo "built $app" > "$out/$app"\n')
     for program in programs.iterdir():
         program.chmod(0o755)
     before = {
@@ -60,16 +65,30 @@ with tempfile.TemporaryDirectory() as temp:
     def install(*args):
         subprocess.run([sys.executable, ROOT / "install.py", *args], env=env, check=True, stdout=subprocess.DEVNULL)
 
-    apps = "orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft".split()
-    command, entry = home / ".local/bin/pdfcraft", home / ".local/share/applications/ai.storyteller.pdfcraft.desktop"
-    command.parent.mkdir()
-    command.write_text("of another install")
-    install("pdfcraft")
-    install("--remove", "pdfcraft")
-    assert command.read_text() == "of another install" and not entry.exists() and not (home / "git.log").exists()
-    command.unlink()
+    apps = "orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft".split()
+    commands = {app: home / ".local/bin" / app for app in CRAFT}
+    entries = {app: home / f".local/share/applications/ai.storyteller.{app}.desktop" for app in CRAFT}
+    library = home / ".config/ArtCraft/themes/library"
+    (home / ".local/bin").mkdir()
+    for app, command in commands.items():
+        command.write_text("of another install")
+        install(app)
+        install("--remove", app)
+        assert command.read_text() == "of another install" and not entries[app].exists() and not (home / "git.log").exists()
+        command.unlink()
     install()
-    assert not command.exists(), "built without being named"
+    assert not any(command.exists() for command in commands.values()), "built without being named"
+
+    # the Craft apps share the themes: the first one removed leaves them for the other
+    for first, last in (tuple(CRAFT), tuple(CRAFT)[::-1]):
+        install(first, last)
+        kept = {path: path.read_bytes() for path in library.iterdir()} | {entries[last]: entries[last].read_bytes()}
+        install("--remove", first)
+        assert len(kept) == 6 and kept == {path: path.read_bytes() for path in kept}, f"removing {first} changed {last}"
+        assert commands[last].exists() and not commands[first].is_symlink() and not entries[first].exists()
+        install("--remove", last)
+        assert not list(library.iterdir()) and not commands[last].is_symlink() and not entries[last].exists()
+    (home / "git.log").unlink()
 
     install(*apps)
     log = (home / "git.log").read_text()
@@ -84,11 +103,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert json.loads(after["vault/.obsidian/appearance.json"]) == {"cssTheme": "Vitro"}
     assert json.loads(after["vault2/.obsidian/appearance.json"]) == {"cssTheme": "Vitro", "accentColor": "#123456"}
     assert log == (home / "git.log").read_text(), "a second install built it again"
-    assert command.read_text() == "built\n" and "1955e5635f37405e001a086eb00f06762d3296a7" in log and "pdfcraft.patch" in log
-    assert "Name=PdfCraft (Vitro)" in entry.read_text() and "MimeType" not in entry.read_text()
-    built = command.resolve().parent.parent
-    assert (built / "share/pdfcraft/models/a.onnx").read_text() == "NOTICE" and not list(built.rglob("*.ttf"))
-    library = home / ".config/ArtCraft/themes/library"
+    assert "1955e5635f37405e001a086eb00f06762d3296a7" in log and "e059dd7ec2d5477a367195d7789ad085a39a8368" in log
+    built = {app: command.resolve().parent.parent for app, command in commands.items()}
+    for app, name in CRAFT.items():
+        assert commands[app].read_text() == f"built {app}\n" and f"{app}.patch" in log
+        assert f"Name={name} (Vitro)" in entries[app].read_text() and "MimeType" not in entries[app].read_text()
+        assert not list(built[app].rglob("*.ttf")) and list((built[app] / "share/doc" / app / "licenses").glob("*.txt"))
+    assert (built["pdfcraft"] / "share/pdfcraft/models/a.onnx").read_text() == "NOTICE"
     (library / "mine.json").write_text("{}")
     assert len(list(library.glob("vitro*.json"))) == 5
     themes = home / ".config/opencode/themes"
@@ -100,6 +121,6 @@ with tempfile.TemporaryDirectory() as temp:
         assert (home / name).read_text() == text, name
     assert not (home / "vault/.obsidian/themes/Vitro").exists() and not (home / ".config/zed/themes/vitro.json").exists()
     assert [f.name for f in themes.iterdir()] == ["mine.json"] and [f.name for f in library.iterdir()] == ["mine.json"]
-    assert not command.is_symlink() and not entry.exists() and not built.exists()
+    assert not any(path.is_symlink() or path.exists() for path in (*commands.values(), *entries.values(), *built.values()))
     assert not list((home / ".cache").glob("vitro-themes*")), "the build left its folder"
 print("ok")

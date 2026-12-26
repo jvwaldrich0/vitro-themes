@@ -13,21 +13,22 @@
 ![VLC](https://img.shields.io/badge/VLC-0A84FF)
 ![OpenCode](https://img.shields.io/badge/OpenCode-5_colors-D97757)
 ![PdfCraft](https://img.shields.io/badge/PdfCraft-5_colors-D97757)
+![WordCraft](https://img.shields.io/badge/WordCraft-5_colors-D97757)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE)
 
 <img src="docs/hero.webp" alt="Orca in dark glass with Claude orange, Obsidian in light glass, Konsole with the wallpaper showing through, and VLC with its controls in the middle" width="100%">
 
 </div>
 
-[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for nine of them, all made from one palette, so a red in the terminal is the same red in the editor.
+[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for ten of them, all made from one palette, so a red in the terminal is the same red in the editor.
 
-- **Dark and light in every one.** Orca, VSCode, Zed, qBittorrent, OpenCode and PdfCraft change by themselves with the system.
+- **Dark and light in every one.** Orca, VSCode, Zed, qBittorrent, OpenCode, PdfCraft and WordCraft change by themselves with the system.
 - **Easy to read.** Every text color is checked against its backgrounds when the themes are written.
 - **Easy to undo.** The installer remembers each setting it changes and puts it back.
 
 ## Install
 
-You need Python 3. This finds which of them you have and turns their themes on, except for PdfCraft, which you name (see below):
+You need Python 3. This finds which of them you have and turns their themes on, except for PdfCraft and WordCraft, which you name (see below):
 
 ```sh
 git clone https://github.com/jvwaldrich0/vitro-themes
@@ -119,7 +120,27 @@ It downloads the source of PdfCraft 0.23.2, applies [one small patch](craft/pdfc
 - It doesn't look for updates when it starts, unless you turn that on. A new version comes with a new version of this repository.
 - It starts as fast as the original release and uses the same memory: 120 ms and 230 MB for both, with a small document open.
 - The logos of ArtCraft aren't in it, as [their license](https://github.com/storytold/pdfcraft/blob/v0.23.2/docs/brand/LICENSE-brand.txt) asks of modified versions.
-- `./install.py --remove pdfcraft` takes the application and the themes out. Your PdfCraft preferences stay.
+- `./install.py --remove pdfcraft` takes the application out, and the themes too unless WordCraft uses them. Your PdfCraft preferences stay.
+
+## WordCraft
+
+<img src="docs/wordcraft.webp" alt="A document in WordCraft, in dark and light" width="100%">
+
+The same five colors, each one dark and light. The pages of your document keep their own colors.
+
+WordCraft doesn't read themes either, so this is a **modified build** too:
+
+```sh
+./install.py wordcraft
+```
+
+It builds WordCraft 0.22.0 with [one small patch](craft/wordcraft.patch) and installs it in your home, as "WordCraft (Vitro)". It needs the same as PdfCraft and takes about as long, with 7 GB of free disk.
+
+- Choose the color in View → Interface Theme, under light, dark and system. It applies to light and dark, and PdfCraft follows the same choice.
+- The patch changes colors, the text of About and the check for updates at start, which is off. How it opens, saves and recovers documents is the code of the original: the same edits gave the same files in DOCX, ODT, RTF, HTML, Markdown and text.
+- It doesn't become the application for Word documents. For that, choose it in the settings of your desktop.
+- It starts as fast as the original release and uses the same memory: 233 ms and 295 MB for both, with a two-page document open.
+- `./install.py --remove wordcraft` takes the application out, and the themes too unless PdfCraft uses them. Your documents and WordCraft preferences stay.
 
 ## Change it
 
@@ -127,10 +148,10 @@ The palette is at the top of `build.py`, and everything else is written from it.
 
 ## Good to know
 
-Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Obsidian 1.15, qBittorrent 5.3, VLC 3.0, OpenCode 2.6 and PdfCraft 0.23.2. Only PdfCraft was tested on Wayland too. Not tested on Windows or macOS. PdfCraft was tested with drawing by software, without a graphics card.
+Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Obsidian 1.15, qBittorrent 5.3, VLC 3.0, OpenCode 2.6, PdfCraft 0.23.2 and WordCraft 0.22.0. Only PdfCraft and WordCraft were tested on Wayland too. Not tested on Windows or macOS. These two were tested with drawing by software, without a graphics card.
 
 The pictures were taken with sample files. VLC 4 has another interface, and the bar here is for VLC 3.
 
 ## Credits and license
 
-[GPL-3.0-or-later](LICENSE). The icons in `qbittorrent/icons` and `src/qbittorrent-icons` are from [qBittorrent](https://github.com/qbittorrent/qBittorrent), GPL-3.0-or-later, with new colors. [PdfCraft](https://github.com/storytold/pdfcraft) is by its contributors, under Apache-2.0 or MIT; `craft/pdfcraft.patch` changes parts of it and is under the same licenses. The build keeps its license, its NOTICE and its credits in `share/doc/pdfcraft`. This project isn't affiliated with any of these applications, nor with Anthropic.
+[GPL-3.0-or-later](LICENSE). The icons in `qbittorrent/icons` and `src/qbittorrent-icons` are from [qBittorrent](https://github.com/qbittorrent/qBittorrent), GPL-3.0-or-later, with new colors. [PdfCraft](https://github.com/storytold/pdfcraft) and [WordCraft](https://github.com/storytold/wordcraft) are by their contributors, under Apache-2.0 or MIT; the patches in `craft` change parts of them and are under the same licenses. Each build keeps its license, its NOTICE and its credits in `share/doc`. This project isn't affiliated with any of these applications, nor with Anthropic.
