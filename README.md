@@ -15,21 +15,22 @@
 ![PdfCraft](https://img.shields.io/badge/PdfCraft-5_colors-D97757)
 ![WordCraft](https://img.shields.io/badge/WordCraft-5_colors-D97757)
 ![DeckCraft](https://img.shields.io/badge/DeckCraft-5_colors-D97757)
+![GridCraft](https://img.shields.io/badge/GridCraft-5_colors-D97757)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE)
 
 <img src="docs/hero.webp" alt="Orca in dark glass with Claude orange, Obsidian in light glass, Konsole with the wallpaper showing through, and VLC with its controls in the middle" width="100%">
 
 </div>
 
-[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for eleven of them, all made from one palette, so a red in the terminal is the same red in the editor.
+[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for twelve of them, all made from one palette, so a red in the terminal is the same red in the editor.
 
-- **Dark and light in every one.** Orca, VSCode, Zed, qBittorrent, OpenCode, PdfCraft, WordCraft and DeckCraft change by themselves with the system.
+- **Dark and light in every one.** Orca, VSCode, Zed, qBittorrent, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft change by themselves with the system.
 - **Easy to read.** Every text color is checked against its backgrounds when the themes are written.
 - **Easy to undo.** The installer remembers each setting it changes and puts it back.
 
 ## Install
 
-You need Python 3. This finds which of them you have and turns their themes on, except for PdfCraft, WordCraft and DeckCraft, which you name (see below):
+You need Python 3. This finds which of them you have and turns their themes on, except for PdfCraft, WordCraft, DeckCraft and GridCraft, which you name (see below):
 
 ```sh
 git clone https://github.com/jvwaldrich0/vitro-themes
@@ -121,7 +122,7 @@ It downloads the source of PdfCraft 0.23.2, applies [one small patch](craft/pdfc
 - It doesn't look for updates when it starts, unless you turn that on. A new version comes with a new version of this repository.
 - It starts as fast as the original release and uses the same memory: 120 ms and 230 MB for both, with a small document open.
 - The logos of ArtCraft aren't in it, as [their license](https://github.com/storytold/pdfcraft/blob/v0.23.2/docs/brand/LICENSE-brand.txt) asks of modified versions.
-- `./install.py --remove pdfcraft` takes the application out, and the themes too unless WordCraft or DeckCraft uses them. Your PdfCraft preferences stay.
+- `./install.py --remove pdfcraft` takes the application out, and the themes too unless one of the other three uses them. Your PdfCraft preferences stay.
 
 ## WordCraft
 
@@ -137,11 +138,11 @@ WordCraft doesn't read themes either, so this is a **modified build** too:
 
 It builds WordCraft 0.22.0 with [one small patch](craft/wordcraft.patch) and installs it in your home, as "WordCraft (Vitro)". It needs the same as PdfCraft and takes about as long, with 7 GB of free disk.
 
-- Choose the color in View → Interface Theme, under light, dark and system. It applies to light and dark, and PdfCraft and DeckCraft follow the same choice.
+- Choose the color in View → Interface Theme, under light, dark and system. It applies to light and dark, and the other three Craft applications here follow the same choice.
 - The patch changes colors, the text of About and the check for updates at start, which is off. How it opens, saves and recovers documents is the code of the original: the same edits gave the same files in DOCX, ODT, RTF, HTML, Markdown and text.
 - It doesn't become the application for Word documents. For that, choose it in the settings of your desktop.
 - It starts as fast as the original release and uses the same memory: 233 ms and 295 MB for both, with a two-page document open.
-- `./install.py --remove wordcraft` takes the application out, and the themes too unless PdfCraft or DeckCraft uses them. Your documents and WordCraft preferences stay.
+- `./install.py --remove wordcraft` takes the application out, and the themes too unless one of the other three uses them. Your documents and WordCraft preferences stay.
 
 ## DeckCraft
 
@@ -157,13 +158,36 @@ DeckCraft has only its own light and dark, so this is a **modified build** too:
 
 It builds DeckCraft 0.20.0 with [one patch](craft/deckcraft.patch) and installs it in your home, as "DeckCraft (Vitro)". It needs the same as PdfCraft and takes about as long, with 7 GB of free disk.
 
-- Choose the color in View → Interface Theme, under light, dark and system. It applies to light and dark, and PdfCraft and WordCraft follow the same choice. The themes in Design are those of the presentation, and don't change.
+- Choose the color in View → Interface Theme, under light, dark and system. It applies to light and dark, and the other three follow the same choice. The themes in Design are those of the presentation, and don't change.
 - It follows the system's light and dark, which the original doesn't, until you choose one of them by hand.
 - The patch changes colors, the text of About and the check for updates at start, which is off. How it opens, saves and recovers presentations is the code of the original: the same edits gave the same files in PPTX, POTX, PPSX and DeckCraft's own format.
 - The slide show and the presenter's view look as in the original.
 - It doesn't become the application for PowerPoint files. For that, choose it in the settings of your desktop.
 - It is about as light as the original release: it starts in 164 ms instead of 156 and uses 203 MB instead of 198, with five slides open.
-- `./install.py --remove deckcraft` takes the application out, and the themes too unless PdfCraft or WordCraft uses them. Your presentations and DeckCraft preferences stay.
+- `./install.py --remove deckcraft` takes the application out, and the themes too unless one of the other three uses them. Your presentations and DeckCraft preferences stay.
+
+## GridCraft
+
+<img src="docs/gridcraft.webp" alt="A workbook in GridCraft, in dark and light" width="100%">
+
+The same five colors, each one dark and light. The sheet stays white in dark too, as in the original, and your cells, charts, conditional formatting and tab colors keep their own colors.
+
+GridCraft has only its own light and dark, so this is a **modified build** too:
+
+```sh
+./install.py gridcraft
+```
+
+It builds GridCraft 0.20.0 with [one patch](craft/gridcraft.patch) and installs it in your home, as "GridCraft (Vitro)". It needs the same as PdfCraft and takes about as long, with 7 GB of free disk.
+
+- Choose the color in View → Display theme, under light, dark and system. It applies to light and dark, and the other three follow the same choice. The themes in Page Layout are those of the workbook, and don't change.
+- On the sheet, only the selection takes the color of the theme.
+- It follows the system's light and dark through the standard setting of the desktop portal.
+- The patch changes colors, the text of About and the check for updates at start, which is off. How it calculates, opens and saves is the code of the original: the same edits gave the same files in XLSX, CSV, TSV, JSON, HTML and PDF.
+- The limits of the original stay: it opens ODS and SLK but doesn't save them, and it doesn't recover unsaved work after a crash. AutoSave is off until you turn it on, and only saves XLSX.
+- It doesn't become the application for spreadsheets. For that, choose it in the settings of your desktop.
+- It is as light as the original release: it starts in 170 ms instead of 178 and uses 257 MB instead of 256, with a small workbook open.
+- `./install.py --remove gridcraft` takes the application out, and the themes too unless one of the other three uses them. Your workbooks and GridCraft preferences stay.
 
 ## Change it
 
@@ -171,10 +195,10 @@ The palette is at the top of `build.py`, and everything else is written from it.
 
 ## Good to know
 
-Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Obsidian 1.15, qBittorrent 5.3, VLC 3.0, OpenCode 2.6, PdfCraft 0.23.2, WordCraft 0.22.0 and DeckCraft 0.20.0. Only these last three were tested on Wayland too. Not tested on Windows or macOS. The same three were tested with drawing by software, without a graphics card.
+Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Obsidian 1.15, qBittorrent 5.3, VLC 3.0, OpenCode 2.6, PdfCraft 0.23.2, WordCraft 0.22.0, DeckCraft 0.20.0 and GridCraft 0.20.0. Only these last four were tested on Wayland too. Not tested on Windows or macOS. The same four were tested with drawing by software, without a graphics card.
 
 The pictures were taken with sample files. VLC 4 has another interface, and the bar here is for VLC 3.
 
 ## Credits and license
 
-[GPL-3.0-or-later](LICENSE). The icons in `qbittorrent/icons` and `src/qbittorrent-icons` are from [qBittorrent](https://github.com/qbittorrent/qBittorrent), GPL-3.0-or-later, with new colors. [PdfCraft](https://github.com/storytold/pdfcraft), [WordCraft](https://github.com/storytold/wordcraft) and [DeckCraft](https://github.com/storytold/deckcraft) are by their contributors, under Apache-2.0 or MIT; the patches in `craft` change parts of them and are under the same licenses. Each build keeps its license, its NOTICE and its credits in `share/doc`. This project isn't affiliated with any of these applications, nor with Anthropic.
+[GPL-3.0-or-later](LICENSE). The icons in `qbittorrent/icons` and `src/qbittorrent-icons` are from [qBittorrent](https://github.com/qbittorrent/qBittorrent), GPL-3.0-or-later, with new colors. [PdfCraft](https://github.com/storytold/pdfcraft), [WordCraft](https://github.com/storytold/wordcraft), [DeckCraft](https://github.com/storytold/deckcraft) and [GridCraft](https://github.com/storytold/gridcraft) are by their contributors, under Apache-2.0 or MIT; the patches in `craft` change parts of them and are under the same licenses. Each build keeps its license, its NOTICE and its credits in `share/doc`. This project isn't affiliated with any of these applications, nor with Anthropic.

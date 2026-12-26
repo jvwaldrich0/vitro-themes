@@ -5,9 +5,9 @@
 install.py [app...]           every app below that is installed, or only the ones named
 install.py --remove [app...]  put back what was there
 
-Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft
+Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft gridcraft
 
-pdfcraft, wordcraft and deckcraft read no themes as they come, so naming one builds a modified one from source, which takes a while.
+The last four are Craft apps. They read no themes as they come, so naming one builds a modified one from source, which takes a while.
 """
 import hashlib
 import json
@@ -36,9 +36,11 @@ CRAFT = {"pdfcraft": {"pdfcraft": "1955e5635f37405e001a086eb00f06762d3296a7",  #
                        "craft-i18n": "02f5956811881daad9ea25c87501671b1e140a97",
                        "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"},
          "deckcraft": {"deckcraft": "99f845c691382f9d6e38d224cd19b617ac49096d",  # v0.20.0
-                       "craft-fonts": "37827adc41fd165f9a9234ac40f94dbad353aa69"}}
+                       "craft-fonts": "37827adc41fd165f9a9234ac40f94dbad353aa69"},
+         "gridcraft": {"gridcraft": "fc9fd456b70041e7beced6d295085b83349c3ea3",  # v0.20.0
+                       "craft-fonts": "b076417b5880bd4154bd22f00695b1d28c6bea83"}}
 WHERE = {"pdfcraft": "Preferences, Appearance", "wordcraft": "View, Interface Theme",
-         "deckcraft": "View, Interface Theme"}
+         "deckcraft": "View, Interface Theme", "gridcraft": "View, Display theme"}
 
 undo = json.loads(UNDO.read_text()) if UNDO.exists() else {}
 
@@ -247,8 +249,9 @@ def craft(app):
                     download(model["licence_url"], model["licence_sha256"], models / f"{model['file']}.LICENCE.txt")
             build(app, source, target)
             fonts = shutil.ignore_patterns("*.ttf", "*.otf")
-            licenses = source / app / "licenses"
-            shutil.copytree(licenses if licenses.exists() else source / app / "assets/fonts", doc / "licenses", ignore=fonts)
+            # GridCraft has neither: its fonts are all in craft-fonts
+            if licenses := [folder for name in ("licenses", "assets/fonts") if (folder := source / app / name).exists()]:
+                shutil.copytree(licenses[0], doc / "licenses", ignore=fonts)
             shutil.copytree(source / "craft-fonts/fonts", doc / "fonts", ignore=fonts)
             for name in ("LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "ATTRIBUTION.md", *(["ATTRIBUTION.toml"] if credits.exists() else [])):
                 shutil.copy(source / app / name, doc)

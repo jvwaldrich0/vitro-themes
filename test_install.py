@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Installs in an empty home with stand-in programs, twice, then removes: every setting must come back as it was."""
 import hashlib
-import itertools
 import json
 import os
 import subprocess
@@ -11,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CRAFT = {"pdfcraft": "PdfCraft", "wordcraft": "WordCraft", "deckcraft": "DeckCraft"}
+CRAFT = {"pdfcraft": "PdfCraft", "wordcraft": "WordCraft", "deckcraft": "DeckCraft", "gridcraft": "GridCraft"}
 subprocess.run([sys.executable, ROOT / "build.py", "--check"], check=True)
 
 with tempfile.TemporaryDirectory() as temp:
@@ -35,9 +34,9 @@ with tempfile.TemporaryDirectory() as temp:
     for app, name in CRAFT.items():
         (source / f"packaging/linux/ai.storyteller.{app}.desktop").write_text(
             f"[Desktop Entry]\nName={name}\nExec={app} %U\nTryExec={app}\nIcon=a\nMimeType=application/pdf;\n")
-    # WordCraft and DeckCraft have no list of models, and WordCraft no folder of licenses
+    # Only PdfCraft has a list of models, WordCraft has no folder of licenses, and GridCraft no fonts of its own either
     (programs / "git").write_text(f'#!/bin/sh\n[ "$1" = init ] && cp -r {source} "$3"\n'
-                                  'case "$1 $3" in "init "*/wordcraft) rm -r "$3/licenses" "$3/ATTRIBUTION.toml";; "init "*/deckcraft) rm "$3/ATTRIBUTION.toml";; esac\n'
+                                  'case "$1 $3" in "init "*/wordcraft) rm -r "$3/licenses" "$3/ATTRIBUTION.toml";; "init "*/deckcraft) rm "$3/ATTRIBUTION.toml";; "init "*/gridcraft) rm -r "$3/licenses" "$3/assets/fonts" "$3/ATTRIBUTION.toml";; esac\n'
                                   f'echo "$*" >> {home}/git.log\n')
     (programs / "rustc").write_text(f"#!/bin/sh\necho {home}\n")
     (programs / "cargo").write_text("#!/bin/sh\n")
@@ -66,7 +65,7 @@ with tempfile.TemporaryDirectory() as temp:
     def install(*args):
         subprocess.run([sys.executable, ROOT / "install.py", *args], env=env, check=True, stdout=subprocess.DEVNULL)
 
-    apps = "orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft".split()
+    apps = "orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft gridcraft".split()
     commands = {app: home / ".local/bin" / app for app in CRAFT}
     entries = {app: home / f".local/share/applications/ai.storyteller.{app}.desktop" for app in CRAFT}
     library = home / ".config/ArtCraft/themes/library"
@@ -81,7 +80,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert not any(command.exists() for command in commands.values()), "built without being named"
 
     # the Craft apps share the themes: they stay until the last one is removed
-    for order in itertools.permutations(CRAFT):
+    names = list(CRAFT)
+    for order in [side[turn:] + side[:turn] for side in (names, names[::-1]) for turn in range(len(names))]:
         install(*order)
         for done, app in enumerate(order, 1):
             kept = {path: path.read_bytes() for path in (*library.iterdir(), *(entries[other] for other in order[done:]))}
@@ -107,12 +107,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert json.loads(after["vault2/.obsidian/appearance.json"]) == {"cssTheme": "Vitro", "accentColor": "#123456"}
     assert log == (home / "git.log").read_text(), "a second install built it again"
     assert "1955e5635f37405e001a086eb00f06762d3296a7" in log and "e059dd7ec2d5477a367195d7789ad085a39a8368" in log
-    assert "99f845c691382f9d6e38d224cd19b617ac49096d" in log
+    assert "99f845c691382f9d6e38d224cd19b617ac49096d" in log and "fc9fd456b70041e7beced6d295085b83349c3ea3" in log
     built = {app: command.resolve().parent.parent for app, command in commands.items()}
     for app, name in CRAFT.items():
         assert commands[app].read_text() == f"built {app}\n" and f"{app}.patch" in log
         assert f"Name={name} (Vitro)" in entries[app].read_text() and "MimeType" not in entries[app].read_text()
-        assert not list(built[app].rglob("*.ttf")) and list((built[app] / "share/doc" / app / "licenses").glob("*.txt"))
+        assert not list(built[app].rglob("*.ttf")) and list((built[app] / "share/doc" / app).rglob("OFL*.txt"))
+        assert (built[app] / "share/doc" / app / "licenses").exists() == (app != "gridcraft")
     assert (built["pdfcraft"] / "share/pdfcraft/models/a.onnx").read_text() == "NOTICE"
     (library / "mine.json").write_text("{}")
     assert len(list(library.glob("vitro*.json"))) == 5

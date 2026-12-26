@@ -449,6 +449,15 @@ def opencode(accent):
             "name": "Vitro" if blue else f"Vitro {accent}", "light": variant("light"), "dark": variant("dark")}
 
 
+# The colors that craft/gridcraft.patch leaves as GridCraft has them: orange, purple, teal and slate icons; references and code; the bars with a notice
+GRIDCRAFT = {"light": {"icons": ["#c8601a", "#8350c8", "#13808a", "#5a6b7d"], "notices": ["#fff4ce", "#eaf2fb"],
+                       "fields": ["#2e6fd8", "#d03c3c", "#7a4fc9", "#23803d", "#b5531a", "#16798a", "#b83b8e", "#77681a",
+                                  "#0b57b3", "#a3361b", "#157a5a", "#6b7280", "#7b3fb5"]},
+             "dark": {"icons": ["#f0965a", "#b394ee", "#4cc7cf", "#a9b6c4"], "notices": ["#4a3f1e", "#243344"],
+                      "fields": ["#6fa3f5", "#f27c7c", "#b394ee", "#6ccb85", "#f0a061", "#5cc9da", "#e77fc4", "#d4c25a",
+                                 "#6faeff", "#f09a7a", "#7fd1a8", "#9aa3ae", "#c69bf2"]}}
+
+
 def craft(accent):
     """One theme with both modes, in the format of the Craft suite: PdfCraft reads it, and what isn't here is derived there."""
     def pins(mode):
@@ -478,6 +487,14 @@ def craft(accent):
         # DeckCraft's own shades, the shares of craft/deckcraft.patch: its text and icons on controls, and the soft and faint text on rows
         for name, share in {"text": 0.32, "soft": 0.12, "muted": 0.07}.items():
             assert contrast(t[name], mix(t["text"], t["raised"], share)) >= 4.5, (mode, accent, name, share)
+        # GridCraft's: its links, status and own icon colors on the same rows, its own formula and code colors in the fields, the focus on its white sheet
+        rows = [t["raised"], *(mix(t["text"], t["raised"], share) for share in (0.07, 0.12))]
+        for color, grounds, least in ((t["link"], rows, 3), (t["link"], [t["raised"]], 4.5), (t["red"], [t["raised"], t["view"]], 4.5),
+                                      *((color, rows, 3) for color in (t["green"], t["yellow"], t["red"], *GRIDCRAFT[mode]["icons"])),
+                                      *((color, [t["view"]], 4.5) for color in GRIDCRAFT[mode]["fields"]),
+                                      (t["text"], GRIDCRAFT[mode]["notices"], 4.5), *([] if dark else [(colors["line.focus"], ["#ffffff"], 3)])):
+            for ground in grounds:
+                assert contrast(color, ground) >= least, (mode, accent, "GridCraft", color, ground)
         # The yellow is also laid over what the search found in the page: the dark one of light text would hide the word.
         return {"seeds": {"neutral": t["window"], "accent": t["accent"],
                           "status": {"good": t["green"], "warn": theme("dark", accent)["yellow"], "bad": t["red"], "info": t["blue"]}}} | colors

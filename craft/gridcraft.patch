@@ -1,0 +1,594 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 5984a11..4c030a5 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1413,6 +1413,18 @@ dependencies = [
+  "smallvec",
+ ]
+ 
++[[package]]
++name = "craft-theme-store"
++version = "0.1.0"
++source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
++dependencies = [
++ "craft-atomic",
++ "craft-theme",
++ "dirs",
++ "serde",
++ "serde_json",
++]
++
+ [[package]]
+ name = "craft-tracked"
+ version = "0.1.0"
+@@ -3031,6 +3043,7 @@ dependencies = [
+  "craft-keymap",
+  "craft-print",
+  "craft-theme",
++ "craft-theme-store",
+  "craft-ui",
+  "craft-update",
+  "craft-window",
+diff --git a/Cargo.toml b/Cargo.toml
+index 143357d..f11e832 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -102,6 +102,7 @@ craft-behavior = { version = "0.1.0", git = "https://github.com/storytold/craft-
+ craft-host = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
+ craft-keymap = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
+ craft-theme = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
++craft-theme-store = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
+ craft-print = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", features = ["ui"] }
+ 
+ [workspace.lints.rust]
+diff --git a/apps/gridcraft/src/main.rs b/apps/gridcraft/src/main.rs
+index 049f6b9..a05e3f7 100644
+--- a/apps/gridcraft/src/main.rs
++++ b/apps/gridcraft/src/main.rs
+@@ -481,12 +481,7 @@ fn main() -> eframe::Result<()> {
+         log::warn!("sample {s}: {e}");
+     }
+     let mut app = SheetApp::new(session, services());
+-    app.watch_desktop_theme();
+-    // The updater is a stable-only service: a nightly is installed, replaced and updated by the
+-    // Launcher, so it never checks for one, never prompts and never writes craft-update's state.
+-    if !nightly {
+-        app.start_update_check();
+-    }
++    // No check for updates at start in this modified build; Help › Check for Updates still asks.
+     load_prefs(&mut app);
+     // Stamp the startup workbook's author from the persisted user name.
+     if app.session.documents().is_empty() {
+@@ -581,6 +576,7 @@ fn main() -> eframe::Result<()> {
+                     return Err("the app was already created".into());
+                 };
+                 gridcraft_ui_egui::framework::install(&cc.egui_ctx)?;
++                app.open_suite(&cc.egui_ctx);
+                 SheetApp::setup_context_for_language(&cc.egui_ctx, app.ui.dark, app.ui.language);
+                 if let Some(port) = control_port {
+                     match control_server::start(port, control_token.clone(), cc.egui_ctx.clone()) {
+diff --git a/crates/ui-egui/Cargo.toml b/crates/ui-egui/Cargo.toml
+index 1796a8b..9dea923 100644
+--- a/crates/ui-egui/Cargo.toml
++++ b/crates/ui-egui/Cargo.toml
+@@ -17,6 +17,7 @@ craft-host = { workspace = true }
+ craft-keymap = { workspace = true }
+ craft-print = { workspace = true }
+ craft-theme = { workspace = true }
++craft-theme-store = { workspace = true }
+ craft-window = { workspace = true }
+ gridcraft-engine = { workspace = true }
+ gridcraft-chart = { workspace = true }
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index e5480eb..3351667 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -23,6 +23,7 @@ mod keys;
+ mod prefs;
+ mod print;
+ mod quit;
++mod suite;
+ mod view;
+ 
+ impl SheetApp {
+@@ -63,6 +64,8 @@ impl SheetApp {
+             fonts_rebind: false,
+             fonts_han: None,
+             effective_dark: false,
++            suite: craft_theme_store::SuiteClient::memory(),
++            themes: [None, None],
+             desktop_theme: desktop_theme::DesktopTheme::default(),
+             desktop_dark: None,
+             name_box: None,
+diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
+index 47dfe1b..ab102c1 100644
+--- a/crates/ui-egui/src/app/prefs.rs
++++ b/crates/ui-egui/src/app/prefs.rs
+@@ -14,7 +14,10 @@ impl SheetApp {
+     pub(super) fn sync_theme_preference(&mut self, ctx: &egui::Context) {
+         let preference = match (
+             self.ui.system_theme,
+-            ctx.system_theme().or_else(|| self.desktop_dark.map(|d| if d { egui::Theme::Dark } else { egui::Theme::Light })),
++            ctx.system_theme().or_else(|| {
++                let watched = self.desktop_dark.map(|d| if d { egui::Theme::Dark } else { egui::Theme::Light });
++                watched.or_else(|| crate::framework::desktop_theme(ctx))
++            }),
+         ) {
+             (true, Some(egui::Theme::Dark)) => egui::ThemePreference::Dark,
+             (true, Some(egui::Theme::Light)) => egui::ThemePreference::Light,
+diff --git a/crates/ui-egui/src/app/suite.rs b/crates/ui-egui/src/app/suite.rs
+new file mode 100644
+index 0000000..30d87bb
+--- /dev/null
++++ b/crates/ui-egui/src/app/suite.rs
+@@ -0,0 +1,70 @@
++//! The colours of the interface from the folder of themes the Craft apps share (`~/.config/ArtCraft/themes`).
++
++use super::SheetApp;
++use crate::theme::{self, Tokens};
++use craft_theme::{Appearance, Contrast, Mode, Size, TextSize, ThemeDef, ThemeId};
++use craft_theme_store::SelectionChange;
++use std::sync::Arc;
++
++/// The theme of Vitro Themes, shown when it is in the folder and nothing was chosen.
++const VITRO: &str = "vitro";
++
++impl SheetApp {
++    /// Opens the folder and follows it.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn open_suite(&mut self, ctx: &egui::Context) {
++        use craft_theme_store::{StoreOptions, SuiteClient, SuiteDir, SuiteWatch};
++        let ctx = ctx.clone();
++        let vitro = ThemeId::parse(VITRO).ok().map(craft_theme::ThemePair::same);
++        let options = StoreOptions::new(concat!("gridcraft ", env!("CARGO_PKG_VERSION"))).app_theme(vitro);
++        self.suite = SuiteClient::new(SuiteWatch::open(&SuiteDir::resolve(false), options, move || ctx.request_repaint()));
++    }
++
++    /// Takes the themes of light and dark mode again when the folder or the choice changed.
++    pub(crate) fn sync_suite(&mut self, ctx: &egui::Context) {
++        if !self.suite.sync() {
++            return;
++        }
++        let shown = self.suite.shown();
++        let theme = |id: Option<ThemeId>| {
++            let chosen = id.and_then(|id| self.suite.theme(&id));
++            let theme = chosen.or_else(|| self.suite.theme(&ThemeId::parse(VITRO).ok()?));
++            // The suite's default theme stands for GridCraft's own colours.
++            theme.filter(|theme| theme.id != ThemeId::suite_default()).map(Arc::new)
++        };
++        let themes = [shown.theme_light, shown.theme_dark].map(theme);
++        if themes != self.themes {
++            let tokens = [false, true].map(|dark| themes[usize::from(dark)].as_deref().map(|theme| tokens(theme, dark)));
++            theme::set_themed(ctx, tokens);
++            theme::apply(ctx, self.effective_dark);
++            self.themes = themes;
++        }
++    }
++
++    /// The suite's theme of the mode shown.
++    pub(crate) fn theme(&self) -> Option<&Arc<ThemeDef>> {
++        self.themes[usize::from(self.effective_dark)].as_ref()
++    }
++
++    /// Below light and dark: GridCraft's own colours or a theme in the folder, for the Craft apps that follow it.
++    pub(crate) fn color_choices(&mut self, ui: &mut egui::Ui) {
++        ui.separator();
++        let own = ThemeId::suite_default();
++        let shown = self.theme().map_or(own.clone(), |theme| theme.id.clone());
++        let library = self.suite.snapshot().index.iter().map(|entry| entry.theme.clone());
++        for theme in self.suite.theme(&own).into_iter().chain(library).collect::<Vec<_>>() {
++            if ui.selectable_label(theme.id == shown, if theme.id == own { "GridCraft" } else { &theme.name }).clicked() {
++                self.suite.change(SelectionChange::pick_theme(&theme));
++                ui.close();
++            }
++        }
++    }
++}
++
++fn tokens(theme: &ThemeDef, dark: bool) -> Tokens {
++    let color = |mode| {
++        let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: TextSize::Small, reduced_motion: false };
++        craft_theme::resolve(theme, appearance, None).tokens.color
++    };
++    Tokens::themed(dark, &color(if dark { Mode::Dark } else { Mode::Light }), &color(Mode::Light))
++}
+diff --git a/crates/ui-egui/src/backstage.rs b/crates/ui-egui/src/backstage.rs
+index 0148442..5c639c7 100644
+--- a/crates/ui-egui/src/backstage.rs
++++ b/crates/ui-egui/src/backstage.rs
+@@ -192,8 +192,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
+     let t = Tokens::get(&ctx);
+     let lang = app.ui.language;
+     let mut out = Outcome::default();
+-    let (nav_bg, nav_text, nav_sel) =
+-        if t.dark { (t.accent_soft, t.text, Color32::from_white_alpha(30)) } else { (t.accent, Color32::WHITE, Color32::from_black_alpha(46)) };
++    let (nav_bg, nav_text, nav_sel) = (t.nav_bg, t.nav_text, t.nav_sel);
+     egui::Panel::left("backstage_nav")
+         .exact_size(NAV_W)
+         .resizable(false)
+diff --git a/crates/ui-egui/src/backstage/options.rs b/crates/ui-egui/src/backstage/options.rs
+index fd68ea0..15465d6 100644
+--- a/crates/ui-egui/src/backstage/options.rs
++++ b/crates/ui-egui/src/backstage/options.rs
+@@ -64,6 +64,7 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+             _ => "Light",
+         };
+         egui::ComboBox::from_id_salt("backstage_theme")
++            .height(400.0)
+             .width(160.0)
+             .selected_text(lang.tr(current))
+             .show_ui(ui, |ui| {
+@@ -72,6 +73,7 @@ fn general_options(app: &mut SheetApp, ui: &mut Ui, lang: Language) {
+                         app.run_or_alert("view.theme", json!({"mode": value}));
+                     }
+                 }
++                app.color_choices(ui);
+             })
+             .response
+             .labelled_by(label.id);
+diff --git a/crates/ui-egui/src/chartview.rs b/crates/ui-egui/src/chartview.rs
+index 7d91d71..18d061d 100644
+--- a/crates/ui-egui/src/chartview.rs
++++ b/crates/ui-egui/src/chartview.rs
+@@ -501,7 +501,7 @@ fn paint_slicers(p: &Painter, geo: &Geo, wb: &Workbook, si: usize, sh: &Sheet) {
+         // Clear-filter button (tinted when a filter is active).
+         let filtered = sl.selected.is_some();
+         if let Some(icon) = crate::icons::from_name("filter") {
+-            crate::icons::paint(p, lay.clear, icon, if filtered { tk.accent } else { tk.text_dim });
++            crate::icons::paint(p, lay.clear, icon, if filtered { tk.link } else { tk.text_dim });
+         }
+         // Value tiles.
+         for ((val, on), tr) in items.iter().zip(&lay.tiles) {
+diff --git a/crates/ui-egui/src/dialogs/about.rs b/crates/ui-egui/src/dialogs/about.rs
+index c48c624..e1ece65 100644
+--- a/crates/ui-egui/src/dialogs/about.rs
++++ b/crates/ui-egui/src/dialogs/about.rs
+@@ -21,7 +21,8 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog) {
+                 ui.label(egui::RichText::new(format!("Built from {commit}")).small());
+             }
+             ui.add_space(4.0);
+-            ui.label("A clean-room, open-source, Rust-native spreadsheet. Part of ArtCraft.");
++            ui.label("A clean-room, open-source, Rust-native spreadsheet.");
++            ui.label("Modified build: GridCraft by the ArtCraft team, with the themes of Vitro Themes, who are not part of that team.");
+             ui.hyperlink_to("getartcraft.com/apps/gridcraft", "https://getartcraft.com/apps/gridcraft");
+             ui.hyperlink_to("Join the ArtCraft Discord", "https://discord.gg/artcraft");
+         }
+diff --git a/crates/ui-egui/src/dialogs/sort_dialog.rs b/crates/ui-egui/src/dialogs/sort_dialog.rs
+index 16fd5ae..d38fd60 100644
+--- a/crates/ui-egui/src/dialogs/sort_dialog.rs
++++ b/crates/ui-egui/src/dialogs/sort_dialog.rs
+@@ -221,7 +221,7 @@ pub(super) fn sort(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confir
+     ui.horizontal_wrapped(|ui| {
+         // Levels are not limited by the columns, allow the same column twice (up to 64 levels).
+         let next_column = next_level_column(&choices, &levels, selected);
+-        if text_icon_button(ui, Icon::Plus, t.accent, "Add Level", levels.len() < 64 && next_column.is_some()).clicked()
++        if text_icon_button(ui, Icon::Plus, t.link, "Add Level", levels.len() < 64 && next_column.is_some()).clicked()
+             && let Some(next) = next_column
+         {
+             levels.push(json!({"column": next, "order": "asc"}));
+diff --git a/crates/ui-egui/src/framework.rs b/crates/ui-egui/src/framework.rs
+index 3bcbf97..1b4b483 100644
+--- a/crates/ui-egui/src/framework.rs
++++ b/crates/ui-egui/src/framework.rs
+@@ -16,7 +16,7 @@ use craft_host::{AppInfo, Host};
+ use craft_keymap::Overrides;
+ use craft_ui::fonts::{I18nScripts, SystemFonts, UiFonts};
+ use craft_ui::runtime::commands::{CommandInput, CommandSet as _, QuitCommand};
+-use craft_ui::runtime::env::{RootEnv, Scale};
++use craft_ui::runtime::env::{RootEnv, Scale, SystemReader};
+ use craft_ui::runtime::focus::{EditSet, KeepKeys, KeyUse};
+ use craft_ui::runtime::frame::{FrameInput, FrameOutput};
+ use craft_ui::runtime::keys::{Intent, with_window_intents};
+@@ -42,8 +42,8 @@ fn ui_fonts() -> UiFonts<'static> {
+     UiFonts::new(&SCRIPTS).system_fonts(SystemFonts::Off)
+ }
+ 
+-fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSystem>) -> Result<(), String> {
+-    let spec = craft_ui::InstallSpec::new(shell, windows).app_id(APP_ID);
++fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSystem>, system: SystemReader) -> Result<(), String> {
++    let spec = craft_ui::InstallSpec::new(shell, windows).system(system).app_id(APP_ID);
+     embed::install(ctx, spec, &ui_fonts()).map(drop).map_err(|error| format!("the UI runtime could not be installed: {error}"))
+ }
+ 
+@@ -53,16 +53,24 @@ fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSy
+ #[cfg(not(target_arch = "wasm32"))]
+ pub fn install(ctx: &egui::Context) -> Result<(), String> {
+     let shell = ShellInfo::default().backend(craft_host::target::Backend::from_env());
+-    install_with(ctx, shell, Arc::new(craft_window::system::SystemWindows))
++    let wake = ctx.clone();
++    let system = SystemReader::start(move || wake.request_repaint());
++    install_with(ctx, shell, Arc::new(craft_window::system::SystemWindows), system)
+ }
+ 
+ /// Installs the runtime on a context with no native window of its own: the browser build's canvas and test windows.
+ pub fn install_headless(ctx: &egui::Context) {
+-    if let Err(error) = install_with(ctx, ShellInfo::default(), Arc::new(craft_window::system::NoWindows)) {
++    if let Err(error) = install_with(ctx, ShellInfo::default(), Arc::new(craft_window::system::NoWindows), SystemReader::unwatched()) {
+         log::warn!("{error}");
+     }
+ }
+ 
++/// Light or dark as the desktop asks, read by the runtime as soon as it changes.
++pub(crate) fn desktop_theme(ctx: &egui::Context) -> Option<egui::Theme> {
++    let mode = craft_ui::runtime::env::system_appearance(ctx).appearance.mode?;
++    Some(if mode == craft_theme::Mode::Dark { egui::Theme::Dark } else { egui::Theme::Light })
++}
++
+ /// Who GridCraft is to the framework's dialogs (the update dialogs show its name and icon).
+ pub(crate) fn host() -> Arc<Host> {
+     Arc::new(
+@@ -91,6 +99,7 @@ impl SheetApp {
+     /// The framework's part of `App::raw_input_hook`, once per frame before the first pass: takes what the runtime
+     /// gathered since the last frame and gives the coming passes the root values (theme mode, interface scale).
+     pub fn before_input(&mut self, ctx: &egui::Context) {
++        self.sync_suite(ctx);
+         embed::before_input(ctx, |output| self.frame_input(output));
+     }
+ 
+@@ -103,6 +112,9 @@ impl SheetApp {
+         // GridCraft's rule for every text field, the framework's ones included (the print page's Copies): Escape
+         // leaves the field, and only the next Escape reaches the view (it closes File).
+         root.escape_leaves_fields = true;
++        if let Some(theme) = self.theme() {
++            root = root.library_theme(Arc::clone(theme));
++        }
+         FrameInput::new(root).commands(CommandInput::new().overrides(command_overrides())).host(Arc::clone(&self.framework_host))
+     }
+ 
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index cee822b..7abd866 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -293,6 +293,10 @@ pub struct SheetApp {
+     /// only when it changes this (see `theme::HanOrder`).
+     fonts_han: Option<theme::HanOrder>,
+     effective_dark: bool,
++    /// The suite's folder of themes: in memory until the desktop app opens it ([`Self::open_suite`]).
++    suite: craft_theme_store::SuiteClient,
++    /// The suite's themes of light and of dark mode; `None` shows GridCraft's own colours.
++    themes: [Option<std::sync::Arc<craft_theme::ThemeDef>>; 2],
+     /// The desktop's light/dark choice, watched while the app runs (Linux has no winit answer).
+     desktop_theme: desktop_theme::DesktopTheme,
+     /// The last answer [`desktop_theme`] gave, so a frame that asks costs nothing.
+diff --git a/crates/ui-egui/src/macro_editor.rs b/crates/ui-egui/src/macro_editor.rs
+index cb7acaf..bd30360 100644
+--- a/crates/ui-egui/src/macro_editor.rs
++++ b/crates/ui-egui/src/macro_editor.rs
+@@ -1405,7 +1405,7 @@ fn step_list(app: &mut SheetApp, ui: &mut Ui, ed: &mut Editor, debugging: bool)
+             }
+             if is_current {
+                 let c = pos2(gutter.right() + 1.0, gutter.center().y);
+-                p.add(egui::Shape::convex_polygon(vec![c + vec2(-6.0, -5.0), c + vec2(1.0, 0.0), c + vec2(-6.0, 5.0)], t.accent, Stroke::NONE));
++                p.add(egui::Shape::convex_polygon(vec![c + vec2(-6.0, -5.0), c + vec2(1.0, 0.0), c + vec2(-6.0, 5.0)], t.link, Stroke::NONE));
+             }
+             g.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, st.breakpoint, format!("Breakpoint {}", row.key)));
+             if g.on_hover_text("Breakpoint: the debugger stops before this step").clicked()
+diff --git a/crates/ui-egui/src/panes.rs b/crates/ui-egui/src/panes.rs
+index 1e9544d..a80948f 100644
+--- a/crates/ui-egui/src/panes.rs
++++ b/crates/ui-egui/src/panes.rs
+@@ -76,7 +76,7 @@ fn comments(app: &mut SheetApp, ui: &mut Ui) {
+                     }
+                     ui.label(egui::RichText::new(&c.author).color(t.text_dim));
+                     if c.resolved {
+-                        ui.label(egui::RichText::new("Resolved").small().color(t.accent));
++                        ui.label(egui::RichText::new("Resolved").small().color(t.link));
+                     }
+                 });
+                 ui.label(&c.text);
+diff --git a/crates/ui-egui/src/quick_analysis.rs b/crates/ui-egui/src/quick_analysis.rs
+index 50cd7fc..e85998b 100644
+--- a/crates/ui-egui/src/quick_analysis.rs
++++ b/crates/ui-egui/src/quick_analysis.rs
+@@ -227,7 +227,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui, geo: &Geo, sh: &Sheet) {
+             };
+             ui.painter().rect_filled(r, 4.0, fill);
+             ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, t.separator), StrokeKind::Inside);
+-            icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(16.0, 16.0)), Icon::QuickAnalysis, t.accent);
++            icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(16.0, 16.0)), Icon::QuickAnalysis, t.link);
+             // The launcher sits on the sheet, so its ring is the sheet's focus colour
+             paint_focus_ring(ui, t.sheet_focus, r, &resp);
+             let name = lang.tr("Quick Analysis (Ctrl+Q)");
+@@ -345,7 +345,7 @@ fn paint_glyph(ui: &Ui, t: &Tokens, glyph: Glyph, r: Rect) {
+     match glyph {
+         Glyph::Icon(icon) => icons::paint(p, r, icon, t.text),
+         Glyph::Text(s) => {
+-            p.text(r.center(), Align2::CENTER_CENTER, s, theme::ui_bold(15.0), t.accent);
++            p.text(r.center(), Align2::CENTER_CENTER, s, theme::ui_bold(15.0), t.link);
+         }
+         Glyph::Bars => {
+             for (j, w) in [0.9, 0.55, 0.3].into_iter().enumerate() {
+diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
+index d42f912..8a46d50 100644
+--- a/crates/ui-egui/src/ribbon.rs
++++ b/crates/ui-egui/src/ribbon.rs
+@@ -83,7 +83,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
+                             ui.painter().rect_filled(r.shrink2(vec2(2.0, 4.0)), 5.0, t.hover);
+                         }
+                         let color = if contextual {
+-                            t.accent
++                            t.link
+                         } else if active {
+                             t.text
+                         } else {
+@@ -251,7 +251,7 @@ fn scroll_arrows(ui: &mut Ui, t: &Tokens, tab: &str, scroll: egui::scroll_area::
+ /// Excel's; the ribbon's tab and collapsed state are left as they were for when it closes.
+ fn file_menu(app: &mut SheetApp, ui: &mut Ui) {
+     let t = Tokens::get(ui.ctx());
+-    let label = egui::RichText::new(app.ui.language.tr("File")).font(theme::ui_font(13.5)).color(t.accent);
++    let label = egui::RichText::new(app.ui.language.tr("File")).font(theme::ui_font(13.5)).color(t.link);
+     let file = ui.add(egui::Button::new(label).frame(false).min_size(vec2(46.0, 30.0)));
+     if file.clicked() {
+         app.open_backstage(crate::backstage::Page::Home);
+@@ -273,6 +273,7 @@ fn theme_choices(app: &mut SheetApp, ui: &mut Ui) {
+             ui.close();
+         }
+     }
++    app.color_choices(ui);
+ }
+ 
+ const CONTEXTUAL_TABS: [&str; 3] = ["Table Design", "Chart Design", crate::paper_view::TAB];
+diff --git a/crates/ui-egui/src/ribbon/view.rs b/crates/ui-egui/src/ribbon/view.rs
+index e803d11..f51789d 100644
+--- a/crates/ui-egui/src/ribbon/view.rs
++++ b/crates/ui-egui/src/ribbon/view.rs
+@@ -108,6 +108,7 @@ pub(super) fn view(app: &mut SheetApp, ui: &mut Ui) {
+             _ => "Light",
+         };
+         egui::ComboBox::from_id_salt("display_theme")
++            .height(400.0)
+             .selected_text(lang.tr(label))
+             .width(88.0)
+             .show_ui(ui, |ui| {
+@@ -116,6 +117,7 @@ pub(super) fn view(app: &mut SheetApp, ui: &mut Ui) {
+                         act(app, "view.theme", json!({"mode": value}));
+                     }
+                 }
++                app.color_choices(ui);
+             })
+             .response
+             .labelled_by(label_response.id);
+diff --git a/crates/ui-egui/src/tabs.rs b/crates/ui-egui/src/tabs.rs
+index 2c2572b..c3af746 100644
+--- a/crates/ui-egui/src/tabs.rs
++++ b/crates/ui-egui/src/tabs.rs
+@@ -276,7 +276,7 @@ pub fn sheet_tabs(app: &mut SheetApp, ui: &mut Ui) {
+                                             app.grid.renaming_tab = None;
+                                         }
+                                     } else {
+-                                        ui.painter().text(r.center(), Align2::CENTER_CENTER, &name, font, if active { t.accent } else { t.text });
++                                        ui.painter().text(r.center(), Align2::CENTER_CENTER, &name, font, if active { t.link } else { t.text });
+                                     }
+                                     // A right-click activates the tab too, as in Excel, so the menu's sheet commands (Protect
+                                     // Sheet, Select All Sheets) act on the sheet that was clicked rather than the one that was active.
+diff --git a/crates/ui-egui/src/theme.rs b/crates/ui-egui/src/theme.rs
+index 1910a8a..6578034 100644
+--- a/crates/ui-egui/src/theme.rs
++++ b/crates/ui-egui/src/theme.rs
+@@ -141,6 +141,13 @@ pub struct Tokens {
+     /// between cells showing an error. Sheet colours.
+     pub sheet_trace_arrow: Color32,
+     pub sheet_trace_error: Color32,
++    /// The accent as text, and text and focus edges on `accent_soft`.
++    pub link: Color32,
++    pub on_accent_soft: Color32,
++    /// The list of pages of the File view: its fill, its text and the page shown.
++    pub nav_bg: Color32,
++    pub nav_text: Color32,
++    pub nav_sel: Color32,
+ }
+ 
+ /// The eight category colours, in the order of [`Tokens::cat`].
+@@ -293,17 +300,82 @@ impl Tokens {
+             on_sheet_py_tag: Color32::WHITE,
+             sheet_trace_arrow: SHEET_TRACE_ARROW,
+             sheet_trace_error: SHEET_TRACE_ERROR,
++            link: pick(dark, rgb(0x107C41), rgb(0x5CC587)),
++            on_accent_soft: pick(dark, rgb(0x107C41), rgb(0x5CC587)),
++            nav_bg: pick(dark, rgb(0x107C41), rgb(0x234531)),
++            nav_text: pick(dark, Color32::WHITE, rgb(0xEEEEEE)),
++            nav_sel: pick(dark, Color32::from_black_alpha(46), Color32::from_white_alpha(30)),
++        }
++    }
++
++    /// The colours of a theme of the suite, `c`. The sheet stays as it is; the selection and the focus on it take the
++    /// theme's colours of light mode, `on_sheet`, because the sheet is white in dark mode too.
++    pub fn themed(dark: bool, c: &craft_theme::ColorTokens, on_sheet: &craft_theme::ColorTokens) -> Tokens {
++        let of = |c: craft_theme::Rgba| Color32::from(craft_theme::color::Srgba::from(c));
++        let card = of(c.surface.raised);
++        let text = of(c.text.normal);
++        // What the pointer touches lies on the card and on the window, so it is the card moved toward its text.
++        let toward_text = |part| card.lerp_to_gamma(text, part);
++        let mark = of(on_sheet.line.focus);
++        let tint = |alpha| Color32::from_rgba_unmultiplied(mark.r(), mark.g(), mark.b(), alpha);
++        let own = Tokens::palette(dark);
++        let [_, _, orange, _, purple, teal, _, slate] = own.cat;
++        Tokens {
++            window: of(c.surface.chrome),
++            ribbon: card,
++            ribbon_border: of(c.line.border),
++            text,
++            text_dim: of(c.text.muted),
++            text_disabled: of(c.text.disabled),
++            accent: of(c.accent.solid),
++            accent_dark: of(c.accent.on_soft),
++            accent_soft: of(c.state.selected),
++            hover: toward_text(0.07),
++            pressed: toward_text(0.12),
++            separator: of(c.line.divider),
++            desk: of(c.surface.canvas),
++            header_bg: of(c.surface.chrome),
++            header_text: of(c.text.muted),
++            header_line: of(c.line.border),
++            header_sel_bg: of(c.state.selected),
++            header_sel_text: text,
++            header_all_bg: of(c.state.selected_hover),
++            sel_fill: tint(if dark { 0x24 } else { 0x1C }),
++            active_row: tint(if dark { 0x30 } else { 0x2C }),
++            sel_border: mark,
++            sheet_focus: mark,
++            input_bg: of(c.surface.sunken),
++            input_border: of(c.line.control_edge),
++            tab_bar: of(c.surface.chrome),
++            tab_active: card,
++            status_bar: of(c.surface.chrome),
++            menu_bg: card,
++            danger: of(c.status.bad.fg),
++            on_accent: of(c.text.on_accent),
++            cat: [of(c.accent.text), of(c.status.good.fg), orange, of(c.status.bad.fg), purple, teal, of(c.status.warn.fg), slate],
++            link: of(c.accent.text),
++            on_accent_soft: of(c.accent.on_soft),
++            nav_bg: of(c.surface.chrome),
++            nav_text: text,
++            nav_sel: of(c.state.selected),
++            ..own
+         }
+     }
+ 
+     pub fn get(ctx: &egui::Context) -> Tokens {
+-        if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() }
++        Tokens::of(ctx, ctx.global_style().visuals.dark_mode)
++    }
++
++    /// The colours of one mode: the suite's theme's, or GridCraft's own.
++    fn of(ctx: &egui::Context, dark: bool) -> Tokens {
++        let themed = ctx.data(|d| d.get_temp::<[Option<Tokens>; 2]>(egui::Id::NULL));
++        themed.and_then(|modes| modes[usize::from(dark)]).unwrap_or_else(|| Tokens::palette(dark))
+     }
+ 
+     /// The ring around a focused control on a popup or menu surface. The sheet's own focus colour
+     /// is too dim on the dark popup (2.5:1), so this follows the theme's accent instead.
+     pub fn popup_focus_ring(&self) -> Color32 {
+-        self.accent
++        self.link
+     }
+ 
+     /// One colour of the category palette.
+@@ -333,19 +405,24 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
+     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+ }
+ 
++/// The colours of the suite's themes, of light and of dark mode, for [`apply`] and [`Tokens::get`].
++pub fn set_themed(ctx: &egui::Context, tokens: [Option<Tokens>; 2]) {
++    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, tokens));
++}
++
+ /// Installs light and dark token visuals in both theme slots, keeps the 2-3 px widget and 8-10 px window/menu corner radii from 0.36, and sets spacing, text styles and the active theme.
+ pub fn apply(ctx: &egui::Context, dark: bool) {
+     // Install both palettes before System can switch between the style slots.
+     for theme in [egui::Theme::Light, egui::Theme::Dark] {
+         let dark = theme == egui::Theme::Dark;
+-        let t = if dark { Tokens::dark() } else { Tokens::light() };
++        let t = Tokens::of(ctx, dark);
+         let mut v = if dark { Visuals::dark() } else { Visuals::light() };
+         v.panel_fill = t.window;
+         v.window_fill = t.menu_bg;
+         v.extreme_bg_color = t.input_bg;
+         v.selection.bg_fill = t.accent_soft;
+-        v.selection.stroke = Stroke::new(1.0, t.accent);
+-        v.hyperlink_color = t.accent;
++        v.selection.stroke = Stroke::new(1.0, t.on_accent_soft);
++        v.hyperlink_color = t.link;
+         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, t.text);
+         v.widgets.inactive.fg_stroke = Stroke::new(1.0, t.text);
+         v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
