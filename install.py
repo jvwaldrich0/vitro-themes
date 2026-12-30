@@ -5,7 +5,7 @@
 install.py [app...]           every app below that is installed, or only the ones named
 install.py --remove [app...]  put back what was there
 
-Apps: orca vscode zed konsole vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft gridcraft
+Apps: orca vscode zed konsole warp vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft gridcraft
 
 The last four are Craft apps. They read no themes as they come, so naming one builds a modified one from source, which takes a while.
 """
@@ -84,11 +84,11 @@ def json_key(app, path, key, value):
     change(app, path, rf'"{re.escape(key)}"\s*:\s*(\{{[^{{}}]*\}}|"[^"]*"|\w+)', f'"{key}": {json.dumps(value)}', OPEN)
 
 
-def ini_key(app, path, group, key, value):
+def ini_key(app, path, group, key, value, equals="="):
     text = path.read_text() if path.exists() else ""
     if f"[{group}]" not in text.splitlines():
         write(path, f"{text}\n[{group}]\n")
-    change(app, path, rf"^{re.escape(key)}=.*$", f"{key}={value}", rf"^\[{re.escape(group)}\]$")
+    change(app, path, rf"^{re.escape(key)}{equals}.*$", f"{key}{equals}{value}", rf"^\[{re.escape(group)}\]$")
 
 
 def running(name):
@@ -142,6 +142,18 @@ def konsole():
         return "installed. Choose Vitro Dark Glass or Vitro Light Glass in your profile, under Appearance"
     ini_key("konsole", folder / name, "Appearance", "ColorScheme", "VitroDarkGlass" if dark() else "VitroLightGlass")
     return "on, in new windows"
+
+
+def warp():
+    folder = DATA / "warp-terminal/themes"
+    folder.mkdir(parents=True, exist_ok=True)
+    for file in (ROOT / "warp").iterdir():
+        shutil.copy(file, folder)
+    settings = CONFIG / "warp-terminal/settings.toml"
+    pair = ", ".join(f'{mode} = {{ custom = {{ name = "Vitro {mode.title()}", path = "vitro-{mode}.yaml" }} }}' for mode in ("dark", "light"))
+    ini_key("warp", settings, "appearance.themes", "selected_system_themes", f"{{ {pair} }}", " = ")
+    ini_key("warp", settings, "appearance.themes", "system_theme", "true", " = ")
+    return "on, dark or light as the system. The other colors are in Settings, Appearance, Themes"
 
 
 def vlc():
@@ -294,6 +306,7 @@ def remove(app):
             subprocess.run([command, "--uninstall-extension", "jvwaldrich0.vitro-themes"], capture_output=True)
     ours = {"zed": [CONFIG / "zed/themes/vitro.json"], "qbittorrent": [DATA / "vitro-themes/qbittorrent"],
             "konsole": [DATA / "konsole" / f.name for f in (ROOT / "konsole").iterdir()],
+            "warp": [DATA / "warp-terminal/themes" / f.name for f in (ROOT / "warp").iterdir()],
             "opencode": [CONFIG / "opencode/themes" / f.name for f in (ROOT / "opencode").iterdir()],
             # only what we built: without it, the entry and the command are of another install
             **{name: [*craft_paths(name), *([] if any(craft_paths(other)[0].exists() for other in CRAFT if other != name) else
@@ -306,7 +319,7 @@ def remove(app):
 
 
 APPS = {"orca": (orca, ["orca"]), "vscode": (vscode, list(CODES)), "zed": (zed, ["zeditor", "zed", "zed-editor"]),
-        "konsole": (konsole, ["konsole"]), "vlc": (vlc, ["vlc"]), "qbittorrent": (qbittorrent, ["qbittorrent"]),
+        "konsole": (konsole, ["konsole"]), "warp": (warp, ["warp-terminal"]), "vlc": (vlc, ["vlc"]), "qbittorrent": (qbittorrent, ["qbittorrent"]),
         "obsidian": (obsidian, ["obsidian"]), "opencode": (opencode, ["opencode-desktop"]),
         **{name: (lambda name=name: craft(name), [str(craft_paths(name)[0] / "bin" / name)]) for name in CRAFT}}
 

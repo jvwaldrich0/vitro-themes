@@ -364,6 +364,21 @@ def konsole(mode):
     return text + "".join(f"\n[{name}]\nColor={','.join(map(str, rgb(color)))}\n" for name, color in sections.items())
 
 
+def warp(mode, accent):
+    t = theme(mode, accent)
+    names = "black red green yellow blue magenta cyan white".split()
+    rows = [f'name: "{warp_name(mode, accent)}"', *(f'{key}: "{t[color]}"' for key, color in
+            {"accent": "accent", "cursor": "accent", "background": "view", "foreground": "text"}.items()),
+            f"details: {'darker' if mode == 'dark' else 'lighter'}", "terminal_colors:"]
+    for key, group in {"normal": "ansi", "bright": "bright"}.items():
+        rows += [f"  {key}:", *(f'    {name}: "{color}"' for name, color in zip(names, t[group]))]
+    return "\n".join(rows) + "\n"
+
+
+def warp_name(mode, accent):
+    return f"Vitro {'' if accent == 'Blue' else accent + ' '}{mode.title()}"
+
+
 def qbittorrent():
     # No Palette.*: qBittorrent would then take its own light palette for a light desktop, and never go dark
     states = {
@@ -524,6 +539,7 @@ def outputs():
             files[f"qbittorrent/icons/{'dark/' if mode == 'dark' else ''}{icon.name}"] = qbittorrent_icon(icon.read_text(), mode)
         for accent in ACCENTS:
             files[f"orca/{mode}-{accent.lower()}.json"] = orca(mode, accent)
+            files[f"warp/{warp_name(mode, accent).lower().replace(' ', '-')}.yaml"] = warp(mode, accent)
     return {name: body if isinstance(body, str) else json.dumps(body, indent=2) + "\n" for name, body in files.items()}
 
 

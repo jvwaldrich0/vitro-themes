@@ -8,6 +8,7 @@
 ![VSCode](https://img.shields.io/badge/VSCode-0A84FF)
 ![Zed](https://img.shields.io/badge/Zed-0A84FF)
 ![Konsole](https://img.shields.io/badge/Konsole-0A84FF)
+![Warp](https://img.shields.io/badge/Warp-5_colors-D97757)
 ![Obsidian](https://img.shields.io/badge/Obsidian-0A84FF)
 ![qBittorrent](https://img.shields.io/badge/qBittorrent-0A84FF)
 ![VLC](https://img.shields.io/badge/VLC-0A84FF)
@@ -22,9 +23,9 @@
 
 </div>
 
-[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for twelve of them, all made from one palette, so a red in the terminal is the same red in the editor.
+[Vitro](https://github.com/jvwaldrich0/vitro) gives Qt, GTK and Plasma one look. Some applications don't listen to the desktop: they have themes of their own. These are the ones for thirteen of them, all made from one palette, so a red in the terminal is the same red in the editor.
 
-- **Dark and light in every one.** Orca, VSCode, Zed, qBittorrent, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft change by themselves with the system.
+- **Dark and light in every one.** Orca, VSCode, Zed, Warp, qBittorrent, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft change by themselves with the system.
 - **Easy to read.** Every text color is checked against its backgrounds when the themes are written.
 - **Easy to undo.** The installer remembers each setting it changes and puts it back.
 
@@ -78,6 +79,12 @@ By hand, copy `zed/vitro.json` to `~/.config/zed/themes/` and choose Vitro Dark 
 <img src="docs/konsole.webp" alt="Konsole in dark and light, with the blurred wallpaper showing through" width="100%">
 
 Vitro already has the solid schemes, Vitro Dark and Vitro Light. These are **Vitro Dark Glass** and **Vitro Light Glass**: the same colors, with what is behind the window blurred. They need the blur effect of KWin. By hand, copy `konsole/*.colorscheme` to `~/.local/share/konsole/` and choose one in your profile, under Appearance.
+
+## Warp
+
+<img src="docs/warp.webp" alt="Warp in dark and light, with a command that failed between two that worked" width="100%">
+
+The same five colors as Orca, each one dark and light, with the 16 colors of the terminal. The installer turns on Vitro Dark and Vitro Light, and Warp changes between them with the system. The other colors are in Settings → Appearance → Themes. Your window opacity stays as it is. By hand, copy `warp/*.yaml` to `~/.local/share/warp-terminal/themes/` and choose one there.
 
 ## Obsidian
 
@@ -195,7 +202,7 @@ The palette is at the top of `build.py`, and everything else is written from it.
 
 ## Good to know
 
-Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Obsidian 1.15, qBittorrent 5.3, VLC 3.0, OpenCode 2.6, PdfCraft 0.23.2, WordCraft 0.22.0, DeckCraft 0.20.0 and GridCraft 0.20.0. Only these last four were tested on Wayland too. Not tested on Windows or macOS. The same four were tested with drawing by software, without a graphics card.
+Tested on Arch Linux, Plasma 6 on X11, with Orca 1.4, VSCode Insiders 1.152, Zed 1.33, Konsole 26.12, Warp 2026.12.16, Obsidian 1.15, qBittorrent 5.3, VLC 3.0, OpenCode 2.6, PdfCraft 0.23.2, WordCraft 0.22.0, DeckCraft 0.20.0 and GridCraft 0.20.0. Only these last four were tested on Wayland too. Not tested on Windows or macOS. The same four were tested with drawing by software, without a graphics card.
 
 The pictures were taken with sample files. VLC 4 has another interface, and the bar here is for VLC 3.
 
