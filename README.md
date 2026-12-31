@@ -41,6 +41,16 @@ cd vitro-themes
 
 Name them to choose: `./install.py zed konsole`. Close VLC and qBittorrent first, since they write their settings when they close. `./install.py --remove` takes everything out, and leaves alone what you changed afterwards.
 
+### Your accent color
+
+With [waldrich-look](https://github.com/jvwaldrich0/vitro#change-the-look) in use, the plain Vitro themes take its accent instead of blue, any color, in VSCode, Zed, Warp, Obsidian, OpenCode and the Craft applications. To have them change whenever you change the look:
+
+```sh
+./install.py --follow      # --unfollow stops it
+```
+
+This adds a small systemd user unit that runs this folder's `install.py`, so keep the folder where it is. An open Obsidian changes at once. VSCode needs Developer: Reload Window, and the others may need to be reopened: this wasn't tested in them. In Orca you choose one of its five colors by hand. Konsole, qBittorrent and VLC have no accent of their own.
+
 It writes only in your home. To install by hand, see each application below.
 
 ## Orca

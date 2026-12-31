@@ -4,7 +4,9 @@
 
 install.py [app...]           every app below that is installed, or only the ones named
 install.py --remove [app...]  put back what was there
+install.py --follow           change the accent whenever waldrich-look does; --unfollow stops
 
+With waldrich-look in use, the plain Vitro themes take its accent instead of blue.
 Apps: orca vscode zed konsole warp vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft gridcraft
 
 The last four are Craft apps. They read no themes as they come, so naming one builds a modified one from source, which takes a while.
@@ -20,6 +22,9 @@ import tempfile
 import tomllib
 import urllib.request
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+import build as palette
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
@@ -291,6 +296,60 @@ def craft(app):
     return f"on, dark or light as the system. The other colors are in {WHERE[app]}"
 
 
+def recolor():
+    """Writes the accent of the look in the plain Vitro themes that are installed, blue without a look. True if any changed."""
+    places = {CONFIG / "zed/themes/vitro.json": "zed/vitro.json", CONFIG / "opencode/themes/vitro.json": "opencode/vitro.json",
+              CONFIG / "ArtCraft/themes/library/vitro.json": "craft/vitro.json",
+              **{vault / ".obsidian/themes/Vitro/theme.css": "obsidian/Vitro/theme.css" for vault in vaults()}}
+    for mode in palette.MODES:
+        places[DATA / f"warp-terminal/themes/vitro-{mode}.yaml"] = f"warp/vitro-{mode}.yaml"
+        for folder in HOME.glob(".vscode*/extensions/jvwaldrich0.vitro-themes-*"):
+            places[folder / f"themes/vitro-{mode}.json"] = f"vscode/themes/vitro-{mode}.json"
+    places = {path: name for path, name in places.items() if path.exists()}
+    themes = palette.recolored(look() or "Blue") if places else {}
+    old = [path for path, name in places.items() if path.read_text() != themes[name]]
+    for path in old:
+        write(path, themes[places[path]])
+    return bool(old)
+
+
+def look():
+    """The accent of waldrich-look, or None when it isn't there or not in use."""
+    try:
+        shown = subprocess.run([shutil.which("waldrich-look") or HOME / ".local/bin/waldrich-look", "show", "--json"],
+                               capture_output=True, text=True, timeout=20)
+        look = json.loads(shown.stdout)
+        if look["applied"]:
+            return look["accent"] if look["accent"] in palette.ACCENTS else look["colors"]["accent"]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
+        pass
+
+
+UNITS = {"vitro-themes.path": "[Unit]\nDescription=Notice when waldrich-look changes the look\n\n"
+                              "[Path]\nPathChanged=%E/waldrich/appearance.json\n\n[Install]\nWantedBy=default.target\n",
+         "vitro-themes.service": "[Unit]\nDescription=Give the Vitro themes the accent of waldrich-look\nStartLimitIntervalSec=0\n\n"
+                                 "[Service]\nType=oneshot\n# several changes in a row are one\nExecStartPre=sleep 1\nExecStart="}
+
+
+def follow(on):
+    folder = CONFIG / "systemd/user"
+    systemctl = ["systemctl", "--user"]
+    if on:
+        if not shutil.which("systemctl"):
+            sys.exit("not followed: this needs systemd")
+        command = " ".join('"%s"' % re.sub(r'(["\\])', r"\\\1", str(part)).replace("%", "%%").replace("$", "$$")
+                           for part in (sys.executable, ROOT / "install.py", "--recolor"))
+        for name, text in UNITS.items():
+            write(folder / name, text + (command + "\n" if name.endswith(".service") else ""))
+        subprocess.run([*systemctl, "daemon-reload"], check=True)
+        subprocess.run([*systemctl, "enable", "--now", "vitro-themes.path"], check=True)
+    elif (folder / "vitro-themes.path").exists():
+        subprocess.run([*systemctl, "disable", "--now", "vitro-themes.path"])
+        for name in UNITS:
+            (folder / name).unlink(missing_ok=True)
+        subprocess.run([*systemctl, "daemon-reload"])
+
+
 def remove(app):
     if app in ("vlc", "qbittorrent") and running(app):
         return "skipped: close it and run this again"
@@ -299,7 +358,7 @@ def remove(app):
         if Path(path).exists() and new in (text := Path(path).read_text()):
             write(Path(path), text.replace(new, old, 1))
     write(UNDO, json.dumps(undo, indent=1))
-    if app == "orca":
+    if app == "orca" and shutil.which("orca"):
         subprocess.run(["orca", "plugin", "uninstall", "jvwaldrich0.vitro-themes"], capture_output=True)
     if app == "vscode":
         for command in filter(shutil.which, CODES):
@@ -325,8 +384,16 @@ APPS = {"orca": (orca, ["orca"]), "vscode": (vscode, list(CODES)), "zed": (zed, 
 
 if __name__ == "__main__":
     names = [arg for arg in sys.argv[1:] if arg != "--remove"]
+    if names in (["--recolor"], ["--follow"], ["--unfollow"]):
+        if names != ["--recolor"]:
+            follow(names == ["--follow"])
+        while recolor():  # the look may have changed meanwhile
+            pass
+        sys.exit()
     if set(names) - set(APPS):
         sys.exit(__doc__)
+    if "--remove" in sys.argv and not names:
+        follow(False)
     for name in names or APPS:
         install, commands = APPS[name]
         if "--remove" in sys.argv:
@@ -335,3 +402,5 @@ if __name__ == "__main__":
             print(f"{name}: {install()}")
         elif names:
             print(f"{name}: not found")
+    if "--remove" not in sys.argv:
+        recolor()

@@ -4,6 +4,8 @@
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,7 +20,7 @@ with tempfile.TemporaryDirectory() as temp:
     home = Path(temp)
     programs = home / "bin"
     programs.mkdir()
-    for name in "orca code zeditor konsole warp-terminal vlc qbittorrent obsidian opencode-desktop".split():
+    for name in "orca code zeditor konsole warp-terminal vlc qbittorrent obsidian opencode-desktop waldrich-look".split():
         (programs / name).write_text("#!/bin/sh\n")
     (programs / "pgrep").write_text("#!/bin/sh\nexit 1\n")
     (programs / "kreadconfig6").write_text('#!/bin/sh\ncase "$*" in *konsolerc*) echo me.profile;; *) echo 30,30,33;; esac\n')
@@ -66,6 +68,18 @@ with tempfile.TemporaryDirectory() as temp:
 
     def install(*args):
         subprocess.run([sys.executable, ROOT / "install.py", *args], env=env, check=True, stdout=subprocess.DEVNULL)
+
+    def accents():
+        """The accent of each theme that can take one."""
+        zed = json.loads((home / ".config/zed/themes/vitro.json").read_text())["themes"]
+        library = home / ".config/ArtCraft/themes/library/vitro.json"
+        found = {theme["style"]["border.focused"] for theme in zed}
+        found |= {re.search(r'^accent: "(.*)"', (home / f".local/share/warp-terminal/themes/vitro-{mode}.yaml").read_text(), re.M)[1] for mode in ("dark", "light")}
+        found |= set(re.findall(r"--vitro-accent: (.*);", (home / "vault/.obsidian/themes/Vitro/theme.css").read_text()))
+        found |= {json.loads((extension / f"vitro-{mode}.json").read_text())["colors"]["focusBorder"] for mode in ("dark", "light")}
+        opencode = json.loads((home / ".config/opencode/themes/vitro.json").read_text())
+        found |= {opencode[mode]["palette"]["primary"] for mode in ("dark", "light")}
+        return found | ({json.loads(library.read_text())["dark"]["accent.solid"]} if library.exists() else set())
 
     apps = "orca vscode zed konsole warp vlc qbittorrent obsidian opencode pdfcraft wordcraft deckcraft gridcraft".split()
     commands = {app: home / ".local/bin" / app for app in CRAFT}
@@ -132,7 +146,39 @@ with tempfile.TemporaryDirectory() as temp:
     (themes / "mine.json").write_text("{}")
     assert len(list(themes.glob("vitro*.json"))) == 5
 
+    # the accent of waldrich-look
+    blue, own = {"#0a84ff", "#007aff"}, (home / ".config/zed/themes/vitro.json").read_text()
+    extension = home / ".vscode/extensions/jvwaldrich0.vitro-themes-1.0.0/themes"
+    shutil.copytree(ROOT / "vscode/themes", extension)
+    look = programs / "waldrich-look"
+    (programs / "systemctl").write_text(f'#!/bin/sh\necho "$*" >> {home}/systemctl.log\n')
+    (programs / "systemctl").chmod(0o755)
+    def show(accent, color, applied=True):
+        look.write_text("#!/bin/sh\ncat << E\n" + json.dumps({"accent": accent, "applied": applied, "colors": {"accent": color}}) + "\nE\n")
+    show("Claude", "#d97757", applied=False)
+    install(*apps)
+    assert accents() == blue, "a look that isn't in use changed the accent"
+    show("Claude", "#d97757")
+    install("zed")
+    assert accents() == {"#d97757"}
+    show("wallpaper", "#36afa0")
+    install("--recolor")
+    assert accents() == {"#36afa0"} and after == {name: (home / name).read_text() for name in before}
+    units = home / ".config/systemd/user"
+    install("--follow")
+    assert f'"{ROOT}/install.py" "--recolor"' in (units / "vitro-themes.service").read_text() and (units / "vitro-themes.path").exists()
+    look.unlink()
+    install("--recolor")
+    assert accents() == blue and (home / ".config/zed/themes/vitro.json").read_text() == own
+    install("--unfollow")
+    assert not list(units.iterdir()) and "disable --now vitro-themes.path" in (home / "systemctl.log").read_text()
+    install("--follow")
+    (programs / "orca").rename(programs / "gone")  # removing doesn't need the programs
+    install("--remove")
+    (programs / "gone").rename(programs / "orca")
+    install(*apps)
     install("--remove", *apps)
+    assert not list(units.iterdir())
     for name, text in before.items():
         assert (home / name).read_text() == text, name
     assert not (home / "vault/.obsidian/themes/Vitro").exists() and not (home / ".config/zed/themes/vitro.json").exists()
@@ -140,4 +186,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert [f.name for f in themes.iterdir()] == ["mine.json"] and [f.name for f in library.iterdir()] == ["mine.json"]
     assert not any(path.is_symlink() or path.exists() for path in (*commands.values(), *entries.values(), *built.values()))
     assert not list((home / ".cache").glob("vitro-themes*")), "the build left its folder"
+
+sys.dont_write_bytecode = True
+import build  # noqa: E402
+for color in ("#000000", "#ffffff", "#808080", "#ffff00", "#0000ff", "#ff00ff", "#201008"):
+    build.recolored(color)  # it checks the contrast of every theme
 print("ok")

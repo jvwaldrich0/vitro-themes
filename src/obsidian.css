@@ -86,20 +86,6 @@
   --graph-line: var(--vitro-border);
 }
 
-/* The accent chosen in Settings, Appearance wins over this one */
-.theme-dark {
-  --accent-h: 210;
-  --accent-s: 100%;
-  --accent-l: 52%;
-  --text-accent: hsl(var(--accent-h), var(--accent-s), max(var(--accent-l), 67%));
-}
-.theme-light {
-  --accent-h: 211;
-  --accent-s: 100%;
-  --accent-l: 50%;
-  --text-accent: hsl(var(--accent-h), var(--accent-s), min(var(--accent-l), 40%));
-}
-
 /* The glass edge of Vitro on what floats: a lit rim and a soft shadow */
 .menu,
 .modal,
