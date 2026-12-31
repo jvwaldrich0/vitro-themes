@@ -6,6 +6,7 @@ build.py          write the themes
 build.py --check  fail when a committed theme differs from the palette
 build.py --vsix F pack the VSCode extension in F
 """
+import colorsys
 import json
 import re
 import sys
@@ -70,9 +71,33 @@ def theme(mode, accent):
         for ground in ("view", "window", "raised"):
             assert contrast(t[color], t[ground]) >= 4.4, (mode, accent, color, ground)
     assert contrast(t["text"], t["select"]) >= 4.5, (mode, accent)
-    # Vitro and macOS put white on their blue, below 4.5
-    assert contrast(t["on"], t["accent"]) >= (3.6 if accent == "Blue" else 4.5), (mode, accent)
+    # Vitro and macOS put white on their blue, below 4.5, and waldrich-look on any color down to 3
+    assert contrast(t["on"], t["accent"]) >= (3 if accent == "Blue" else 4.5), (mode, accent)
     return t
+
+
+def recolored(accent):
+    """Every theme, with accent, a name of the five or #rrggbb, where they have the blue of Vitro."""
+    blue = ACCENTS["Blue"]
+    colors = dict(ACCENTS.get(accent) or dict.fromkeys(MODES, accent))
+    try:
+        while True:
+            ACCENTS["Blue"] = {mode: color if isinstance(color, tuple) else readable(color, mode) for mode, color in colors.items()}
+            try:
+                return outputs()
+            except AssertionError as failed:  # too light or too dark for the text on its tints: closer to grey
+                mode = failed.args[0][0]
+                colors[mode] = mix("#808080", colors[mode], 0.1)
+    finally:
+        ACCENTS["Blue"] = blue
+
+
+def readable(accent, mode):
+    """The accent with its text, white if it can be read as in waldrich-look, and itself as text."""
+    m, link = MODES[mode], accent
+    while min(contrast(link, m[ground]) for ground in ("view", "window", "raised")) < 4.5:
+        link = mix(m["text"], link, 0.1)
+    return accent, "#ffffff" if contrast("#ffffff", accent) >= 3 else "#1d1d1f", link
 
 
 def scopes(t):
@@ -411,7 +436,16 @@ def obsidian():
     css = "/* SPDX-License-Identifier: GPL-3.0-or-later\n * Written by build.py: change src/obsidian.css or the palette. */\n"
     for mode in MODES:
         t = theme(mode, "Blue")
-        css += f".theme-{mode} {{\n" + "".join(f"  --vitro-{k}: {t[k]};\n" for k in t if isinstance(t[k], str)) + "}\n"
+        css += f".theme-{mode} {{\n" + "".join(f"  --vitro-{k}: {t[k]};\n" for k in t if isinstance(t[k], str))
+        # the accent chosen in Settings, Appearance wins over this one
+        hue, light, full = colorsys.rgb_to_hls(*(c / 255 for c in rgb(t["accent"])))
+        end, step, limit = ("max", 1, 99) if mode == "dark" else ("min", -1, 1)
+        shade = int(colorsys.rgb_to_hls(*(c / 255 for c in rgb(t["link"])))[1] * 100)
+        while shade != limit and min(contrast("#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(hue, shade / 100, full)), t[ground])
+                                     for ground in ("view", "window", "raised")) < 4.4:
+            shade += step
+        css += (f"  --accent-h: {round(hue * 360)};\n  --accent-s: {round(full * 100)}%;\n  --accent-l: {round(light * 100)}%;\n"
+                f"  --text-accent: hsl(var(--accent-h), var(--accent-s), {end}(var(--accent-l), {shade}%));\n}}\n")
     return css + "\n" + (ROOT / "src/obsidian.css").read_text()
 
 
